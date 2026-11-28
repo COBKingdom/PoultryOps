@@ -1,25 +1,19 @@
+
 "use client";
 
 import {
   getFeedPurchaseDetails,
 } from "@/lib/feedInventory";
 
+import {
+  FEED_TYPES,
+  normalizeFeedType,
+} from "@/lib/feed-types";
+
 type Props = {
   records: any[];
   feedRecords: any[];
 };
-
-const FEED_TYPES = [
-  "Starter",
-  "Grower",
-  "Finisher",
-  "Layer Mash",
-  "Broiler Starter",
-  "Broiler Finisher",
-  "Concentrate",
-  "Supplement",
-  "Other",
-];
 
 function formatNumber(value: number) {
   return value.toLocaleString(undefined, {
@@ -50,21 +44,23 @@ export default function FeedStockSummary({
   const summaries = FEED_TYPES.map((feedType) => {
     /*
      * All purchases for this feed type.
+     * Historical feed labels are normalized
+     * before matching.
      */
     const purchases = records.filter(
       (record) =>
-        String(record.feed_type || "").toLowerCase() ===
-        feedType.toLowerCase()
+        normalizeFeedType(record.feed_type) === feedType
     );
 
     /*
      * All consumption for this feed type.
+     * Historical feed labels are normalized
+     * before matching.
      */
     const consumed = feedRecords
       .filter(
         (record) =>
-          String(record.feed_type || "").toLowerCase() ===
-          feedType.toLowerCase()
+          normalizeFeedType(record.feed_type) === feedType
       )
       .reduce(
         (sum, record) =>
@@ -102,8 +98,7 @@ export default function FeedStockSummary({
      *
      * Current stock = total purchases - total consumption.
      */
-    const rawRemainingKg =
-      purchasedKg - consumed;
+    const rawRemainingKg = purchasedKg - consumed;
 
     /*
      * If consumption is greater than recorded
@@ -111,13 +106,11 @@ export default function FeedStockSummary({
      *
      * We do NOT hide this situation.
      */
-    const hasStockDeficit =
-      rawRemainingKg < 0;
+    const hasStockDeficit = rawRemainingKg < 0;
 
-    const stockDeficitKg =
-      hasStockDeficit
-        ? Math.abs(rawRemainingKg)
-        : 0;
+    const stockDeficitKg = hasStockDeficit
+      ? Math.abs(rawRemainingKg)
+      : 0;
 
     /*
      * Current stock cannot be negative as an
@@ -125,15 +118,13 @@ export default function FeedStockSummary({
      *
      * The deficit is shown separately when one exists.
      */
-    const currentStockKg =
-      Math.max(0, rawRemainingKg);
+    const currentStockKg = Math.max(0, rawRemainingKg);
 
     /*
      * Display-only conversion to standard
      * 25 kg bag equivalents.
      */
-    const currentBagEquivalent =
-      currentStockKg / 25;
+    const currentBagEquivalent = currentStockKg / 25;
 
     return {
       feedType,
@@ -150,12 +141,11 @@ export default function FeedStockSummary({
   /*
    * Only show feed types with actual activity.
    */
-  const activeSummaries =
-    summaries.filter(
-      (summary) =>
-        summary.purchasedKg > 0 ||
-        summary.consumed > 0
-    );
+  const activeSummaries = summaries.filter(
+    (summary) =>
+      summary.purchasedKg > 0 ||
+      summary.consumed > 0
+  );
 
   /*
    * Empty state.
@@ -163,9 +153,7 @@ export default function FeedStockSummary({
   if (activeSummaries.length === 0) {
     return (
       <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
-
         <div className="mb-2">
-
           <h2 className="text-2xl font-bold text-slate-900">
             Current Feed Stock
           </h2>
@@ -173,27 +161,21 @@ export default function FeedStockSummary({
           <p className="text-slate-500 mt-1">
             Current stock position by feed type.
           </p>
-
         </div>
 
         <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center mt-5">
-
           <p className="text-sm text-slate-500">
             Feed stock information will appear here
             after purchases or feed consumption are recorded.
           </p>
-
         </div>
-
       </div>
     );
   }
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
-
       <div className="mb-6">
-
         <h2 className="text-2xl font-bold text-slate-900">
           Current Feed Stock
         </h2>
@@ -202,13 +184,10 @@ export default function FeedStockSummary({
           Current inventory position by feed type.
           All stock calculations are in kilograms.
         </p>
-
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-
         {activeSummaries.map((summary) => {
-
           /*
            * Stock status.
            *
@@ -233,15 +212,11 @@ export default function FeedStockSummary({
             statusLabel = "Stock Review";
             statusClass =
               "bg-red-100 text-red-700";
-          } else if (
-            summary.currentStockKg <= 0
-          ) {
+          } else if (summary.currentStockKg <= 0) {
             statusLabel = "No Stock";
             statusClass =
               "bg-red-100 text-red-700";
-          } else if (
-            summary.currentStockKg < 50
-          ) {
+          } else if (summary.currentStockKg < 50) {
             statusLabel = "Monitor";
             statusClass =
               "bg-amber-100 text-amber-700";
@@ -252,10 +227,8 @@ export default function FeedStockSummary({
               key={summary.feedType}
               className="rounded-2xl border border-slate-200 p-5"
             >
-
               {/* Feed type and status */}
               <div className="flex items-center justify-between gap-3">
-
                 <h3 className="font-bold text-lg text-slate-900">
                   {summary.feedType}
                 </h3>
@@ -265,57 +238,41 @@ export default function FeedStockSummary({
                 >
                   {statusLabel}
                 </span>
-
               </div>
 
               <div className="mt-5 space-y-3">
-
                 {/* Purchased */}
                 <div className="flex items-center justify-between">
-
                   <span className="text-slate-600">
                     Purchased to date
                   </span>
 
                   <span className="font-semibold text-slate-900">
-                    {formatNumber(
-                      summary.purchasedBags
-                    )}{" "}
+                    {formatNumber(summary.purchasedBags)}{" "}
                     {summary.purchasedBags === 1
                       ? "bag"
                       : "bags"}
                   </span>
-
                 </div>
 
                 <div className="text-right -mt-2 text-sm text-slate-500">
-                  {formatNumber(
-                    summary.purchasedKg
-                  )}{" "}
-                  kg
+                  {formatNumber(summary.purchasedKg)} kg
                 </div>
 
                 {/* Consumed */}
                 <div className="border-t border-slate-200 pt-3 flex items-center justify-between">
-
                   <span className="text-slate-600">
                     Consumed to date
                   </span>
 
                   <span className="font-semibold text-slate-900">
-                    {formatNumber(
-                      summary.consumed
-                    )}{" "}
-                    kg
+                    {formatNumber(summary.consumed)} kg
                   </span>
-
                 </div>
 
                 {/* Current stock */}
                 <div className="border-t border-slate-200 pt-4">
-
                   <div className="flex items-center justify-between">
-
                     <span className="font-medium text-slate-700">
                       Current Stock
                     </span>
@@ -331,31 +288,23 @@ export default function FeedStockSummary({
                           : "text-blue-600"
                       }`}
                     >
-                      {formatNumber(
-                        summary.currentStockKg
-                      )}{" "}
-                      kg
+                      {formatNumber(summary.currentStockKg)} kg
                     </span>
-
                   </div>
 
                   <div className="text-right text-sm text-slate-500 mt-1">
                     ≈{" "}
-                    {formatNumber(
-                      summary.currentBagEquivalent
-                    )}{" "}
+                    {formatNumber(summary.currentBagEquivalent)}{" "}
                     standard 25 kg bag
                     {summary.currentBagEquivalent === 1
                       ? ""
                       : "s"}
                   </div>
-
                 </div>
 
                 {/* Stock deficit warning */}
                 {summary.hasStockDeficit && (
                   <div className="mt-3 rounded-xl bg-red-50 border border-red-200 px-3 py-3">
-
                     <p className="text-xs font-semibold text-red-700">
                       Stock review required
                     </p>
@@ -363,23 +312,15 @@ export default function FeedStockSummary({
                     <p className="text-xs text-red-600 mt-1">
                       Recorded consumption exceeds
                       recorded purchases by{" "}
-                      {formatNumber(
-                        summary.stockDeficitKg
-                      )}{" "}
-                      kg.
+                      {formatNumber(summary.stockDeficitKg)} kg.
                     </p>
-
                   </div>
                 )}
-
               </div>
-
             </div>
           );
         })}
-
       </div>
-
     </div>
   );
 }

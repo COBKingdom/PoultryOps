@@ -1,12 +1,39 @@
+
 import { supabase } from "@/lib/supabase";
 
+import {
+  normalizeFeedType,
+} from "@/lib/feed-types";
+
+/*
+ * PoultryOps Feed Consumption
+ *
+ * Canonical feed types are used for all new records.
+ *
+ * Historical feed-type labels are supported through
+ * normalization when creating new records.
+ *
+ * Existing database records are not modified.
+ */
+
+/*
+ * Create a new feed consumption record.
+ *
+ * Feed type is normalized before insertion.
+ * All other submitted fields are preserved.
+ */
 export async function createFeedRecord(
   record: any
 ) {
   const { data, error } =
     await supabase
       .from("feed_records")
-      .insert(record)
+      .insert({
+        ...record,
+        feed_type: normalizeFeedType(
+          record.feed_type
+        ),
+      })
       .select()
       .single();
 
@@ -15,6 +42,16 @@ export async function createFeedRecord(
   return data;
 }
 
+/*
+ * Get all feed consumption records
+ * belonging to a farm.
+ *
+ * The flock relationship is retained
+ * for displaying flock names in the UI.
+ *
+ * Historical feed-type labels are returned
+ * exactly as stored in the database.
+ */
 export async function getFeedRecords(
   farmId: string
 ) {
@@ -38,6 +75,12 @@ export async function getFeedRecords(
   return data;
 }
 
+/*
+ * Get total feed consumed today.
+ *
+ * Operational feed consumption
+ * remains KG-based.
+ */
 export async function getTodayFeed(
   farmId: string
 ) {
@@ -67,6 +110,15 @@ export async function getTodayFeed(
   );
 }
 
+/*
+ * Update an existing feed consumption record.
+ *
+ * Existing records are not automatically
+ * normalized or rewritten.
+ *
+ * This preserves historical feed-type labels
+ * unless the user explicitly edits the record.
+ */
 export async function updateFeedRecord(
   id: string,
   updates: {

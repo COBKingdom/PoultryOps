@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -8,6 +9,10 @@ import {
 import {
   createFeedStock,
 } from "@/lib/feedInventory";
+
+import {
+  FEED_TYPES,
+} from "@/lib/feed-types";
 
 import SaveButton from "@/components/ui/save-button";
 
@@ -25,18 +30,6 @@ type Props = {
 
 const DEFAULT_BAG_WEIGHT =
   25;
-
-const FEED_TYPES = [
-  "Starter",
-  "Grower",
-  "Finisher",
-  "Layer Mash",
-  "Broiler Starter",
-  "Broiler Finisher",
-  "Concentrate",
-  "Supplement",
-  "Other",
-];
 
 export default function AddFeedStockForm({
   farmId,
@@ -168,15 +161,15 @@ export default function AddFeedStockForm({
         true
       );
 
-await createFeedStock({
-  farm_id:
-    farmId,
+      await createFeedStock({
+        farm_id:
+          farmId,
 
-  purchase_date:
-    recordDate,
+        purchase_date:
+          recordDate,
 
-  feed_type:
-    feedType,
+        feed_type:
+          feedType,
 
         quantity_bags:
           bags,

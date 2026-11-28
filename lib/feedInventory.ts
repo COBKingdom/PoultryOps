@@ -1,4 +1,9 @@
+
 import { supabase } from "@/lib/supabase";
+
+import {
+  normalizeFeedType,
+} from "@/lib/feed-types";
 
 /*
  * PoultryOps Feed Inventory
@@ -96,7 +101,7 @@ export async function createFeedStock(
           record.purchase_date,
 
         feed_type:
-          record.feed_type,
+          normalizeFeedType(record.feed_type),
 
         quantity_bags:
           record.quantity_bags,
@@ -406,6 +411,10 @@ export async function updateFeedStock(
         purchase_date:
           updates.purchase_date,
 
+        /*
+         * Preserve the existing update behaviour.
+         * The edit form handles normalization.
+         */
         feed_type:
           updates.feed_type,
 

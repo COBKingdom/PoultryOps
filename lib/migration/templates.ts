@@ -1,3 +1,4 @@
+
 /**
  * PoultryOps Migration — Templates
  *
@@ -12,11 +13,15 @@
  * Instructions sheet and/or safe metadata.
  */
 
+import { FEED_TYPES } from "@/lib/feed-types";
 import type {
   FieldDefinition,
   MigrationDataType,
   SheetTemplate,
 } from "./types";
+
+// Keep this export for existing migration-module imports.
+export { FEED_TYPES };
 
 // ── Data Types ──────────────────────────────────────────────────────────
 
@@ -45,6 +50,9 @@ export const SHEET_NAMES: Record<MigrationDataType, string> = {
   sales: "Sales",
   expenses: "Expenses",
 };
+
+// ── Canonical Feed Types ────────────────────────────────────────────────
+// Imported from the shared feed type definition in @/lib/feed-types.
 
 // ── Field Definitions ───────────────────────────────────────────────────
 
@@ -139,17 +147,8 @@ const FEED_TYPE_FIELD: FieldDefinition = {
   type: "enum",
   required: true,
   description: "Type of feed used",
-  example: "Starter Feed",
-  allowedValues: [
-    "Starter Feed",
-    "Grower Feed",
-    "Layer Mash",
-    "Broiler Starter",
-    "Broiler Finisher",
-    "Concentrate",
-    "Supplement",
-    "Other",
-  ],
+  example: "Starter",
+  allowedValues: [...FEED_TYPES],
   aliases: ["feed type", "feed", "type"],
 };
 
@@ -160,7 +159,17 @@ const QUANTITY_KG_FIELD: FieldDefinition = {
   required: true,
   description: "Amount of feed used in kilograms",
   example: "50.5",
-  aliases: ["quantity kg", "quantity", "qty", "feed used", "feed used per kg", "feed quantity", "feed consumption", "amount (kg)", "kg used"],
+  aliases: [
+    "quantity kg",
+    "quantity",
+    "qty",
+    "feed used",
+    "feed used per kg",
+    "feed quantity",
+    "feed consumption",
+    "amount (kg)",
+    "kg used",
+  ],
 };
 
 // Feed Purchases
@@ -181,7 +190,7 @@ const FEED_TYPE_PURCHASE_FIELD: FieldDefinition = {
   required: true,
   description: "Type of feed purchased",
   example: "Starter",
-  allowedValues: ["Starter", "Grower", "Finisher", "Layer Mash"],
+  allowedValues: [...FEED_TYPES],
   aliases: ["feed type", "feed", "type"],
 };
 
@@ -192,7 +201,16 @@ const QUANTITY_KG_PURCHASE_FIELD: FieldDefinition = {
   required: true,
   description: "Amount of feed purchased in kilograms",
   example: "100",
-  aliases: ["quantity kg", "quantity", "qty", "feed bought", "feed bought per bag", "feed quantity", "amount (kg)", "kg"],
+  aliases: [
+    "quantity kg",
+    "quantity",
+    "qty",
+    "feed bought",
+    "feed bought per bag",
+    "feed quantity",
+    "amount (kg)",
+    "kg",
+  ],
 };
 
 const COST_FIELD: FieldDefinition = {
@@ -234,7 +252,15 @@ const TREATMENT_NAME_FIELD: FieldDefinition = {
   required: true,
   description: "Name of the medication or treatment",
   example: "Vitamin Supplements",
-  aliases: ["treatment name", "medication administered", "medication", "treatment", "drug", "vaccine given", "medicine"],
+  aliases: [
+    "treatment name",
+    "medication administered",
+    "medication",
+    "treatment",
+    "drug",
+    "vaccine given",
+    "medicine",
+  ],
 };
 
 const CATEGORY_FIELD: FieldDefinition = {
@@ -288,7 +314,12 @@ const ISOLATED_BIRDS_FIELD: FieldDefinition = {
   description: "Number of birds isolated due to illness",
   example: "3",
   default: 0,
-  aliases: ["isolated birds", "number of isolated birds", "number of isolated bird", "isolated bird count"],
+  aliases: [
+    "isolated birds",
+    "number of isolated birds",
+    "number of isolated bird",
+    "isolated bird count",
+  ],
 };
 
 // Mortality
@@ -464,22 +495,48 @@ export const SHEET_TEMPLATES: Record<MigrationDataType, SheetTemplate> = {
   feed_purchases: {
     dataType: "feed_purchases",
     sheetName: SHEET_NAMES.feed_purchases,
-    fields: [PURCHASE_DATE_FIELD, FEED_TYPE_PURCHASE_FIELD, QUANTITY_KG_PURCHASE_FIELD, COST_FIELD, SUPPLIER_FIELD],
+    fields: [
+      PURCHASE_DATE_FIELD,
+      FEED_TYPE_PURCHASE_FIELD,
+      QUANTITY_KG_PURCHASE_FIELD,
+      COST_FIELD,
+      SUPPLIER_FIELD,
+    ],
   },
   health: {
     dataType: "health",
     sheetName: SHEET_NAMES.health,
-    fields: [HEALTH_DATE_FIELD, FLOCK_NAME_REF_FIELD, TREATMENT_NAME_FIELD, CATEGORY_FIELD, HEALTH_COST_FIELD, NOTES_FIELD, ISOLATED_BIRDS_FIELD],
+    fields: [
+      HEALTH_DATE_FIELD,
+      FLOCK_NAME_REF_FIELD,
+      TREATMENT_NAME_FIELD,
+      CATEGORY_FIELD,
+      HEALTH_COST_FIELD,
+      NOTES_FIELD,
+      ISOLATED_BIRDS_FIELD,
+    ],
   },
   mortality: {
     dataType: "mortality",
     sheetName: SHEET_NAMES.mortality,
-    fields: [MORTALITY_DATE_FIELD, FLOCK_NAME_REF_FIELD, MORTALITY_QUANTITY_FIELD, REASON_FIELD],
+    fields: [
+      MORTALITY_DATE_FIELD,
+      FLOCK_NAME_REF_FIELD,
+      MORTALITY_QUANTITY_FIELD,
+      REASON_FIELD,
+    ],
   },
   sales: {
     dataType: "sales",
     sheetName: SHEET_NAMES.sales,
-    fields: [SALE_DATE_FIELD, ITEM_TYPE_FIELD, SALE_QUANTITY_FIELD, UNIT_PRICE_FIELD, TOTAL_AMOUNT_FIELD, NOTES_FIELD],
+    fields: [
+      SALE_DATE_FIELD,
+      ITEM_TYPE_FIELD,
+      SALE_QUANTITY_FIELD,
+      UNIT_PRICE_FIELD,
+      TOTAL_AMOUNT_FIELD,
+      NOTES_FIELD,
+    ],
   },
   expenses: {
     dataType: "expenses",
@@ -519,8 +576,8 @@ export const INSTRUCTIONS_CONTENT: string[][] = [
   [""],
   ["Allowed values:"],
   ["Bird Type: Layers, Broilers, Growers, Cockerels"],
-  ["Feed Type (Consumption): Starter Feed, Grower Feed, Layer Mash, Broiler Starter, Broiler Finisher, Concentrate, Supplement, Other"],
-  ["Feed Type (Purchases): Starter, Grower, Finisher, Layer Mash"],
+  ["Feed Type (Consumption): Starter, Grower, Finisher, Layer Mash, Broiler Starter, Broiler Finisher, Concentrate, Supplement, Other"],
+  ["Feed Type (Purchases): Starter, Grower, Finisher, Layer Mash, Broiler Starter, Broiler Finisher, Concentrate, Supplement, Other"],
   ["Health Category: Vaccine, Antibiotic, Vitamin, Supplement, Treatment, Deworming, Biosecurity, Disinfectant, Health Inspection"],
   ["Mortality Reason: Disease, Heat Stress, Predator Attack, Injury, Culled, Feed Poisoning, Water Contamination, Unknown, Other"],
   ["Sales Item Type: Egg Sales, Live Bird Sales, Spent Layer Sales, Broiler Sales, Cockerel Sales, Manure Sales, Feed Sales, Equipment Sales, Other Income"],

@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -10,6 +11,11 @@ import {
   updateFeedStock,
   getFeedPurchaseDetails,
 } from "@/lib/feedInventory";
+
+import {
+  normalizeFeedType,
+  getFeedTypeOptions,
+} from "@/lib/feed-types";
 
 import {
   canEdit,
@@ -26,25 +32,12 @@ import {
 type Props = {
   record: any;
   onClose: () => void;
-  onSaved: () =>
-    Promise<void> | void;
+  onSaved: () => Promise<void> | void;
   user: any;
   profile?: any;
 };
 
 const DEFAULT_BAG_WEIGHT = 25;
-
-const FEED_TYPES = [
-  "Starter",
-  "Grower",
-  "Finisher",
-  "Layer Mash",
-  "Broiler Starter",
-  "Broiler Finisher",
-  "Concentrate",
-  "Supplement",
-  "Other",
-];
 
 export default function EditFeedStockForm({
   record,
@@ -53,184 +46,113 @@ export default function EditFeedStockForm({
   user,
   profile,
 }: Props) {
-  const details =
-    getFeedPurchaseDetails(
+  const details = getFeedPurchaseDetails(record);
+
+  const [recordDate, setRecordDate] = useState(
+    record?.purchase_date ||
+      new Date().toISOString().split("T")[0]
+  );
+
+  /*
+   * Display legacy labels using their canonical
+   * equivalents in the feed-type dropdown.
+   */
+  const [feedType, setFeedType] = useState(
+    normalizeFeedType(record?.feed_type || "Starter")
+  );
+
+  const [quantityBags, setQuantityBags] = useState(
+    details.quantityBags
+      ? String(details.quantityBags)
+      : ""
+  );
+
+  const [bagWeightKg, setBagWeightKg] = useState(
+    details.bagWeightKg
+      ? String(details.bagWeightKg)
+      : String(DEFAULT_BAG_WEIGHT)
+  );
+
+  const [bagPrice, setBagPrice] = useState(
+    details.bagPrice
+      ? String(details.bagPrice)
+      : ""
+  );
+
+  const [supplier, setSupplier] = useState(
+    record?.supplier || ""
+  );
+
+  const [loading, setLoading] = useState(false);
+
+  const [success, setSuccess] = useState(false);
+
+  const [governanceError, setGovernanceError] =
+    useState<string | null>(null);
+
+  /*
+   * Preserve unknown historical feed types
+   * instead of silently replacing them.
+   */
+  const availableFeedTypes = getFeedTypeOptions(feedType);
+
+  /*
+   * Preserve the existing record-editing governance.
+   */
+  useEffect(() => {
+    const governanceResult = canEdit(
+      {
+        id: user?.id || "",
+        role: profile?.role || "",
+      },
       record
     );
 
-  const [
-    flockId,
-  ] = useState(
-    record?.flock_id || ""
-  );
-
-  const [
-    recordDate,
-    setRecordDate,
-  ] =
-    useState(
-      record?.purchase_date ||
-        new Date()
-          .toISOString()
-          .split("T")[0]
-    );
-
-  const [
-    feedType,
-    setFeedType,
-  ] =
-    useState(
-      record?.feed_type ||
-        "Starter"
-    );
-
-  const [
-    quantityBags,
-    setQuantityBags,
-  ] =
-    useState(
-      details.quantityBags
-        ? String(
-            details.quantityBags
-          )
-        : ""
-    );
-
-  const [
-    bagWeightKg,
-    setBagWeightKg,
-  ] =
-    useState(
-      details.bagWeightKg
-        ? String(
-            details.bagWeightKg
-          )
-        : String(
-            DEFAULT_BAG_WEIGHT
-          )
-    );
-
-  const [
-    bagPrice,
-    setBagPrice,
-  ] =
-    useState(
-      details.bagPrice
-        ? String(
-            details.bagPrice
-          )
-        : ""
-    );
-
-  const [
-    supplier,
-    setSupplier,
-  ] =
-    useState(
-      record?.supplier || ""
-    );
-
-  const [
-    loading,
-    setLoading,
-  ] =
-    useState(false);
-
-  const [
-    success,
-    setSuccess,
-  ] =
-    useState(false);
-
-  const [
-    governanceError,
-    setGovernanceError,
-  ] =
-    useState<string | null>(
-      null
-    );
-
-  useEffect(() => {
-    const governanceResult =
-      canEdit(
-        {
-          id:
-            user?.id || "",
-          role:
-            profile?.role || "",
-        },
-        record
-      );
-
-    if (
-      !governanceResult.allowed
-    ) {
+    if (!governanceResult.allowed) {
       setGovernanceError(
         governanceResult.reason ||
           "You cannot edit this record at this time."
       );
+    } else {
+      setGovernanceError(null);
     }
+  }, [user, profile, record]);
+
+  /*
+   * Calculate purchase quantities and costs.
+   *
+   * Operational quantity remains KG-based.
+   */
+  const calculatedValues = useMemo(() => {
+    const bags = Number(quantityBags) || 0;
+    const weight = Number(bagWeightKg) || 0;
+    const price = Number(bagPrice) || 0;
+
+    return {
+      quantityKg: bags * weight,
+      totalPrice: bags * price,
+    };
   }, [
-    user,
-    profile,
-    record,
+    quantityBags,
+    bagWeightKg,
+    bagPrice,
   ]);
 
-  const calculatedValues =
-    useMemo(() => {
-      const bags =
-        Number(
-          quantityBags
-        ) || 0;
-
-      const weight =
-        Number(
-          bagWeightKg
-        ) || 0;
-
-      const price =
-        Number(
-          bagPrice
-        ) || 0;
-
-      return {
-        quantityKg:
-          bags * weight,
-
-        totalPrice:
-          bags * price,
-      };
-    }, [
-      quantityBags,
-      bagWeightKg,
-      bagPrice,
-    ]);
-
   async function handleSave() {
-    if (
-      governanceError
-    ) {
+    if (governanceError || loading) {
       return;
     }
 
-    const bags =
-      Number(
-        quantityBags
-      );
-
-    const weight =
-      Number(
-        bagWeightKg
-      );
-
-    const price =
-      Number(
-        bagPrice
-      );
+    const bags = Number(quantityBags);
+    const weight = Number(bagWeightKg);
+    const price = Number(bagPrice);
 
     if (
       !record?.id ||
       !feedType ||
+      !Number.isFinite(bags) ||
+      !Number.isFinite(weight) ||
+      !Number.isFinite(price) ||
       bags <= 0 ||
       weight <= 0 ||
       price < 0
@@ -239,136 +161,95 @@ export default function EditFeedStockForm({
     }
 
     try {
-      setLoading(
-        true
-      );
+      setLoading(true);
 
-      await updateFeedStock(
-        record.id,
-        {
-          purchase_date:
-            recordDate,
+      await updateFeedStock(record.id, {
+        purchase_date: recordDate,
 
-          feed_type:
-            feedType,
+        /*
+         * Save the canonical feed-type label
+         * when the record is explicitly edited.
+         */
+        feed_type: normalizeFeedType(feedType),
 
-          quantity_bags:
-            bags,
+        quantity_bags: bags,
+        bag_weight_kg: weight,
+        bag_price: price,
 
-          bag_weight_kg:
-            weight,
+        total_price: calculatedValues.totalPrice,
+        quantity_kg: calculatedValues.quantityKg,
 
-          bag_price:
-            price,
-
-          total_price:
-            calculatedValues.totalPrice,
-
-          quantity_kg:
-            calculatedValues.quantityKg,
-
-          supplier:
-            supplier.trim(),
-        }
-      );
+        supplier: supplier.trim(),
+      });
 
       await onSaved?.();
 
-      setSuccess(
-        true
-      );
+      setSuccess(true);
 
       setTimeout(() => {
-        setSuccess(
-          false
-        );
-
+        setSuccess(false);
         onClose();
       }, 1500);
-
     } catch (error) {
       console.error(
         "Failed to update feed stock:",
         error
       );
     } finally {
-      setLoading(
-        false
-      );
+      setLoading(false);
     }
   }
 
-  if (
-    governanceError
-  ) {
+  if (governanceError) {
     return (
       <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
-
         <div className="flex items-center justify-between mb-6">
-
           <h2 className="text-2xl font-bold text-slate-900">
             Edit Feed Stock
           </h2>
 
           <button
             type="button"
-            onClick={
-              onClose
-            }
+            onClick={onClose}
             className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
             aria-label="Close"
           >
-            <X
-              size={20}
-            />
+            <X size={20} />
           </button>
-
         </div>
 
         <div className="rounded-xl bg-red-50 border border-red-200 p-4 mb-4">
-
           <p className="text-red-700 text-sm">
             {governanceError}
           </p>
-
         </div>
 
         <button
           type="button"
-          onClick={
-            onClose
-          }
+          onClick={onClose}
           className="w-full rounded-xl border border-slate-200 px-6 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-all"
         >
           Close
         </button>
-
       </div>
     );
   }
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
-
       <div className="flex items-center justify-between mb-6">
-
         <h2 className="text-2xl font-bold text-slate-900">
           Edit Feed Stock
         </h2>
 
         <button
           type="button"
-          onClick={
-            onClose
-          }
+          onClick={onClose}
           className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
           aria-label="Close"
         >
-          <X
-            size={20}
-          />
+          <X size={20} />
         </button>
-
       </div>
 
       <form
@@ -378,7 +259,6 @@ export default function EditFeedStockForm({
         }}
         className="space-y-4"
       >
-
         <div>
           <label className="block text-sm font-semibold text-slate-700 mb-2">
             Purchase Date
@@ -386,13 +266,9 @@ export default function EditFeedStockForm({
 
           <input
             type="date"
-            value={
-              recordDate
-            }
+            value={recordDate}
             onChange={(e) =>
-              setRecordDate(
-                e.target.value
-              )
+              setRecordDate(e.target.value)
             }
             className="w-full border border-slate-300 rounded-xl p-4"
             required
@@ -405,27 +281,18 @@ export default function EditFeedStockForm({
           </label>
 
           <select
-            value={
-              feedType
-            }
+            value={feedType}
             onChange={(e) =>
-              setFeedType(
-                e.target.value
-              )
+              setFeedType(e.target.value)
             }
             className="w-full border border-slate-300 rounded-xl p-4"
             required
           >
-            {FEED_TYPES.map(
-              (type) => (
-                <option
-                  key={type}
-                  value={type}
-                >
-                  {type}
-                </option>
-              )
-            )}
+            {availableFeedTypes.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -438,13 +305,9 @@ export default function EditFeedStockForm({
             type="number"
             min="0"
             step="0.01"
-            value={
-              quantityBags
-            }
+            value={quantityBags}
             onChange={(e) =>
-              setQuantityBags(
-                e.target.value
-              )
+              setQuantityBags(e.target.value)
             }
             className="w-full border border-slate-300 rounded-xl p-4"
             required
@@ -457,18 +320,13 @@ export default function EditFeedStockForm({
           </label>
 
           <div className="relative">
-
             <input
               type="number"
               min="0"
               step="0.01"
-              value={
-                bagWeightKg
-              }
+              value={bagWeightKg}
               onChange={(e) =>
-                setBagWeightKg(
-                  e.target.value
-                )
+                setBagWeightKg(e.target.value)
               }
               className="w-full border border-slate-300 rounded-xl p-4 pr-16"
               required
@@ -477,7 +335,6 @@ export default function EditFeedStockForm({
             <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-slate-500">
               kg
             </span>
-
           </div>
 
           <p className="text-xs text-slate-500 mt-1">
@@ -494,13 +351,9 @@ export default function EditFeedStockForm({
             type="number"
             min="0"
             step="0.01"
-            value={
-              bagPrice
-            }
+            value={bagPrice}
             onChange={(e) =>
-              setBagPrice(
-                e.target.value
-              )
+              setBagPrice(e.target.value)
             }
             className="w-full border border-slate-300 rounded-xl p-4"
             required
@@ -508,19 +361,13 @@ export default function EditFeedStockForm({
         </div>
 
         <div className="rounded-2xl bg-blue-50 border border-blue-100 p-4">
-
           <div className="flex items-center gap-2 text-blue-700 font-semibold">
-            <Calculator
-              size={18}
-            />
-
+            <Calculator size={18} />
             Purchase Calculation
           </div>
 
           <div className="mt-3 space-y-2">
-
             <div className="flex justify-between text-sm">
-
               <span className="text-slate-600">
                 Total Feed
               </span>
@@ -534,11 +381,9 @@ export default function EditFeedStockForm({
                 )}{" "}
                 kg
               </span>
-
             </div>
 
             <div className="flex justify-between text-sm">
-
               <span className="text-slate-600">
                 Total Purchase Price
               </span>
@@ -552,9 +397,7 @@ export default function EditFeedStockForm({
                   }
                 )}
               </span>
-
             </div>
-
           </div>
 
           <p className="text-xs text-blue-600 mt-3">
@@ -562,7 +405,6 @@ export default function EditFeedStockForm({
             <br />
             Bags × price per bag = total purchase price
           </p>
-
         </div>
 
         <div>
@@ -573,25 +415,17 @@ export default function EditFeedStockForm({
           <input
             type="text"
             placeholder="Supplier name"
-            value={
-              supplier
-            }
+            value={supplier}
             onChange={(e) =>
-              setSupplier(
-                e.target.value
-              )
+              setSupplier(e.target.value)
             }
             className="w-full border border-slate-300 rounded-xl p-4"
           />
         </div>
 
         <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
-
           <div className="flex items-center gap-2 text-slate-500 text-xs uppercase tracking-wide">
-            <User
-              size={16}
-            />
-
+            <User size={16} />
             Recorded By
           </div>
 
@@ -606,21 +440,14 @@ export default function EditFeedStockForm({
           <p className="text-xs text-slate-500 mt-1">
             Original recorder is retained for this purchase record.
           </p>
-
         </div>
 
         <SaveButton
-          loading={
-            loading
-          }
-          success={
-            success
-          }
+          loading={loading}
+          success={success}
           label="Update Feed Stock"
         />
-
       </form>
-
     </div>
   );
 }

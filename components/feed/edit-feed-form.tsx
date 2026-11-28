@@ -1,11 +1,14 @@
+
 "use client";
 
-import { useState, useEffect } from "react";
-import { getLocalDateString } from "@/lib/date-utils";
+import { useEffect, useState } from "react";
 
+import { updateFeedRecord } from "@/lib/feed";
 import {
-  updateFeedRecord,
-} from "@/lib/feed";
+  normalizeFeedType,
+  getFeedTypeOptions,
+} from "@/lib/feed-types";
+import { getLocalDateString } from "@/lib/date-utils";
 
 import { canEdit } from "@/lib/permissions/governance";
 
@@ -30,20 +33,41 @@ export default function EditFeedForm({
   user,
   profile,
 }: Props) {
-  const [flockId, setFlockId] = useState(record.flock_id || "");
-  const [feedType, setFeedType] = useState(record.feed_type || "");
-  const [quantityKg, setQuantityKg] = useState(record.quantity_kg?.toString() || "");
-  const [recordDate, setRecordDate] = useState(
-    record.feed_date || getLocalDateString()
+  const [flockId, setFlockId] = useState(
+    record?.flock_id || ""
   );
+
+  /*
+   * Display historical feed labels using
+   * their canonical equivalents.
+   */
+  const [feedType, setFeedType] = useState(
+    normalizeFeedType(record?.feed_type || "")
+  );
+
+  const [quantityKg, setQuantityKg] = useState(
+    record?.quantity_kg?.toString() || ""
+  );
+
+  const [recordDate, setRecordDate] = useState(
+    record?.feed_date || getLocalDateString()
+  );
+
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
-  const [governanceError, setGovernanceError] = useState<string | null>(null);
 
+  const [governanceError, setGovernanceError] =
+    useState<string | null>(null);
+
+  /*
+   * Preserve the existing record-editing governance.
+   */
   useEffect(() => {
-    // Check Edit Governance on mount
     const governanceResult = canEdit(
-      { id: user?.id || "", role: profile?.role || "" },
+      {
+        id: user?.id || "",
+        role: profile?.role || "",
+      },
       record
     );
 
@@ -52,27 +76,43 @@ export default function EditFeedForm({
         governanceResult.reason ||
           "You cannot edit this record at this time."
       );
-      return;
+    } else {
+      setGovernanceError(null);
     }
   }, [user, profile, record]);
 
   async function handleSave() {
-    if (governanceError) {
+    if (governanceError || loading) {
+      return;
+    }
+
+    const quantity = Number(quantityKg);
+
+    if (
+      !record?.id ||
+      !flockId ||
+      !feedType ||
+      !recordDate ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
       return;
     }
 
     try {
-      if (!flockId) {
-        return;
-      }
-
       setLoading(true);
 
       await updateFeedRecord(record.id, {
         flock_id: flockId,
         feed_date: recordDate,
-        feed_type: feedType,
-        quantity_kg: Number(quantityKg),
+
+        /*
+         * Save the canonical feed-type label
+         * when the record is explicitly edited.
+         */
+        feed_type: normalizeFeedType(feedType),
+
+        quantity_kg: quantity,
       });
 
       await onSaved?.();
@@ -83,19 +123,27 @@ export default function EditFeedForm({
         setSuccess(false);
         onClose();
       }, 1500);
-
     } catch (error) {
-      console.error(error);
+      console.error(
+        "Failed to update feed record:",
+        error
+      );
     } finally {
       setLoading(false);
     }
   }
 
+  /*
+   * Preserve unknown historical labels when
+   * editing existing records.
+   */
+  const availableFeedTypes = getFeedTypeOptions(feedType);
+
   if (governanceError) {
     return (
       <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-2xl font-bold">
+          <h2 className="text-2xl font-bold text-slate-900">
             Edit Feed Record
           </h2>
 
@@ -116,6 +164,7 @@ export default function EditFeedForm({
         </div>
 
         <button
+          type="button"
           onClick={onClose}
           className="w-full rounded-xl border border-slate-200 px-6 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-all"
         >
@@ -128,7 +177,7 @@ export default function EditFeedForm({
   return (
     <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold">
+        <h2 className="text-2xl font-bold text-slate-900">
           Edit Feed Record
         </h2>
 
@@ -149,93 +198,96 @@ export default function EditFeedForm({
         }}
         className="space-y-4"
       >
-        <input
-          type="date"
-          value={recordDate}
-          onChange={(e) =>
-            setRecordDate(e.target.value)
-          }
-          className="w-full border rounded-xl p-4"
-          required
-        />
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Record Date
+          </label>
 
-        <select
-          value={flockId}
-          onChange={(e) =>
-            setFlockId(e.target.value)
-          }
-          className="w-full border rounded-xl p-4"
-          required
-        >
-          <option value="">
+          <input
+            type="date"
+            value={recordDate}
+            onChange={(e) =>
+              setRecordDate(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
             Select Flock
-          </option>
+          </label>
 
-          {flocks.map((flock: any) => (
-            <option
-              key={flock.id}
-              value={flock.id}
-            >
-              {flock.flock_name}
+          <select
+            value={flockId}
+            onChange={(e) =>
+              setFlockId(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          >
+            <option value="">
+              Select Flock
             </option>
-          ))}
-        </select>
 
-        <select
-          value={feedType}
-          onChange={(e) =>
-            setFeedType(e.target.value)
-          }
-          className="w-full border rounded-xl p-4"
-          required
-        >
-          <option value="">
-            Select Feed Type
-          </option>
+            {flocks.map((flock) => (
+              <option
+                key={flock.id}
+                value={flock.id}
+              >
+                {flock.flock_name}
+              </option>
+            ))}
+          </select>
+        </div>
 
-          <option>
-            Starter Feed
-          </option>
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Feed Type
+          </label>
 
-          <option>
-            Grower Feed
-          </option>
+          <select
+            value={feedType}
+            onChange={(e) =>
+              setFeedType(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          >
+            <option value="">
+              Select Feed Type
+            </option>
 
-          <option>
-            Layer Mash
-          </option>
+            {availableFeedTypes.map((type) => (
+              <option
+                key={type}
+                value={type}
+              >
+                {type}
+              </option>
+            ))}
+          </select>
+        </div>
 
-          <option>
-            Broiler Starter
-          </option>
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Quantity (kg)
+          </label>
 
-          <option>
-            Broiler Finisher
-          </option>
-
-          <option>
-            Concentrate
-          </option>
-
-          <option>
-            Supplement
-          </option>
-
-          <option>
-            Other
-          </option>
-        </select>
-
-        <input
-          type="number"
-          placeholder="Quantity (kg)"
-          value={quantityKg}
-          onChange={(e) =>
-            setQuantityKg(e.target.value)
-          }
-          className="w-full border rounded-xl p-4"
-          required
-        />
+          <input
+            type="number"
+            min="0.01"
+            step="any"
+            placeholder="Enter quantity in kg"
+            value={quantityKg}
+            onChange={(e) =>
+              setQuantityKg(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
 
         <SaveButton
           loading={loading}

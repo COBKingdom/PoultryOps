@@ -170,10 +170,10 @@ function getLegacySheetProfile(
     // PoultryOps currently has no dedicated Noiler enum.
     // Growers is the safest supported classification for migration.
     birdType = "Growers";
-    feedType = "Grower Feed";
+    feedType = "Grower";
   } else if (normalized.includes("cockerel")) {
     birdType = "Cockerels";
-    feedType = "Grower Feed";
+    feedType = "Grower";
   }
 
   // Preserve a readable worksheet-derived flock name.
@@ -559,7 +559,7 @@ function extractLegacyOperationalRecords(
                 profile.birdType === "Layers"
                   ? "Layer Mash"
                   : profile.birdType === "Broilers"
-                    ? "Finisher"
+                    ? "Broiler Finisher"
                     : "Grower",
               quantity_kg: parsedPurchase.value,
               cost: 0,
