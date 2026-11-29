@@ -1,40 +1,59 @@
+
+"use client";
+
+import {
+  sumFeedConsumption,
+  type FeedConsumptionRecord,
+} from "@/lib/feed-calculations";
+
 type Props = {
   records: any[];
 };
 
+function getLocalDateString(): string {
+  const today = new Date();
+
+  const year = today.getFullYear();
+  const month = String(
+    today.getMonth() + 1
+  ).padStart(2, "0");
+  const day = String(
+    today.getDate()
+  ).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function formatNumber(value: number): string {
+  return Number(value || 0).toLocaleString(
+    undefined,
+    {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }
+  );
+}
+
 export default function FeedSummary({
   records,
 }: Props) {
-  const totalConsumed =
-    records.reduce(
-      (sum, record) =>
-        sum +
-        Number(
-          record.quantity_kg
-        ),
-      0
-    );
+  const safeRecords = Array.isArray(records)
+    ? records
+    : [];
 
-  const today =
-    new Date()
-      .toISOString()
-      .split("T")[0];
+  const totalConsumed = sumFeedConsumption(
+    safeRecords as FeedConsumptionRecord[]
+  );
 
-  const todayConsumed =
-    records
-      .filter(
-        (record) =>
-          record.feed_date ===
-          today
-      )
-      .reduce(
-        (sum, record) =>
-          sum +
-          Number(
-            record.quantity_kg
-          ),
-        0
-      );
+  const today = getLocalDateString();
+
+  const todayRecords = safeRecords.filter(
+    (record) => record.feed_date === today
+  );
+
+  const todayConsumed = sumFeedConsumption(
+    todayRecords as FeedConsumptionRecord[]
+  );
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -50,10 +69,7 @@ export default function FeedSummary({
             </div>
 
             <div className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
-              {Number(todayConsumed).toLocaleString(undefined, {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 2,
-              })}
+              {formatNumber(todayConsumed)}
             </div>
 
             <div className="mt-1 text-xs text-slate-400">
@@ -76,7 +92,7 @@ export default function FeedSummary({
             </div>
 
             <div className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
-              {records.length}
+              {safeRecords.length}
             </div>
 
             <div className="mt-1 text-xs text-slate-400">
@@ -99,10 +115,7 @@ export default function FeedSummary({
             </div>
 
             <div className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
-              {Number(totalConsumed).toLocaleString(undefined, {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 2,
-              })}
+              {formatNumber(totalConsumed)}
             </div>
 
             <div className="mt-1 text-xs text-slate-400">

@@ -1,4 +1,12 @@
+
 import { supabase } from "@/lib/supabase";
+
+import {
+  sumFeedConsumption,
+  type FeedConsumptionRecord,
+} from "@/lib/feed-calculations";
+
+const PAGE_SIZE = 1000;
 
 export type FeedIntelligencePeriod = {
   from: string;
@@ -22,98 +30,212 @@ export type FeedIntelligenceResult = {
   flocks: FlockFeedPerformance[];
 };
 
+type FlockRecord = {
+  id: string;
+  flock_name: string | null;
+  quantity: number | string | null;
+};
+
+function toFiniteNumber(value: unknown): number {
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return 0;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function roundKg(value: number): number {
+  return Math.round(
+    (value + Number.EPSILON) * 100
+  ) / 100;
+}
+
 /*
- * Calculate the number of calendar days in
- * the selected reporting period.
+ * Calculate inclusive calendar days using UTC date
+ * components. This avoids daylight-saving errors.
  */
 function getDaysInPeriod(
   from: string,
   to: string
-) {
-  const start = new Date(
-    `${from}T00:00:00`
+): number {
+  const startMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(from);
+  const endMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(to);
+
+  if (!startMatch || !endMatch) {
+    throw new Error(
+      "Invalid Feed Intelligence date range."
+    );
+  }
+
+  const start = Date.UTC(
+    Number(startMatch[1]),
+    Number(startMatch[2]) - 1,
+    Number(startMatch[3])
   );
 
-  const end = new Date(
-    `${to}T00:00:00`
+  const end = Date.UTC(
+    Number(endMatch[1]),
+    Number(endMatch[2]) - 1,
+    Number(endMatch[3])
   );
 
-  const difference =
-    end.getTime() -
-    start.getTime();
+  const startDate = new Date(start);
+  const endDate = new Date(end);
 
-  return Math.max(
-    1,
-    Math.floor(
-      difference /
-        (1000 * 60 * 60 * 24)
-    ) + 1
-  );
+  if (
+    startDate.getUTCFullYear() !== Number(startMatch[1]) ||
+    startDate.getUTCMonth() !== Number(startMatch[2]) - 1 ||
+    startDate.getUTCDate() !== Number(startMatch[3]) ||
+    endDate.getUTCFullYear() !== Number(endMatch[1]) ||
+    endDate.getUTCMonth() !== Number(endMatch[2]) - 1 ||
+    endDate.getUTCDate() !== Number(endMatch[3])
+  ) {
+    throw new Error(
+      "Invalid Feed Intelligence calendar date."
+    );
+  }
+
+  if (end < start) {
+    throw new Error(
+      "The end date cannot be earlier than the start date."
+    );
+  }
+
+  return Math.floor(
+    (end - start) / 86400000
+  ) + 1;
+}
+
+async function getAllActiveFlocks(
+  farmId: string,
+  flockId?: string
+): Promise<FlockRecord[]> {
+  const allFlocks: FlockRecord[] = [];
+
+  let start = 0;
+
+  while (true) {
+    const end = start + PAGE_SIZE - 1;
+
+    let query = supabase
+      .from("flocks")
+      .select("id, flock_name, quantity")
+      .eq("farm_id", farmId)
+      .is("archived_at", null)
+      .order("flock_name")
+      .order("id")
+      .range(start, end);
+
+    if (flockId) {
+      query = query.eq("id", flockId);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      throw error;
+    }
+
+    const batch = (data || []) as FlockRecord[];
+
+    allFlocks.push(...batch);
+
+    if (batch.length < PAGE_SIZE) {
+      break;
+    }
+
+    start += PAGE_SIZE;
+  }
+
+  return allFlocks;
+}
+
+async function getFeedRecordsForPeriod(
+  farmId: string,
+  period: FeedIntelligencePeriod
+): Promise<FeedConsumptionRecord[]> {
+  const allRecords: FeedConsumptionRecord[] = [];
+
+  let start = 0;
+
+  while (true) {
+    const end = start + PAGE_SIZE - 1;
+
+    const { data, error } = await supabase
+      .from("feed_records")
+      .select(
+        "flock_id, feed_type, quantity_kg, feed_date"
+      )
+      .eq("farm_id", farmId)
+      .gte("feed_date", period.from)
+      .lte("feed_date", period.to)
+      .order("feed_date")
+      .order("id")
+      .range(start, end);
+
+    if (error) {
+      throw error;
+    }
+
+    const batch = (data || []) as FeedConsumptionRecord[];
+
+    allRecords.push(...batch);
+
+    if (batch.length < PAGE_SIZE) {
+      break;
+    }
+
+    start += PAGE_SIZE;
+  }
+
+  return allRecords;
 }
 
 /*
- * Get actual feed consumption intelligence
- * for a farm.
+ * Get actual feed consumption intelligence for a farm.
  *
- * V1 deliberately uses actual recorded feed
- * consumption only.
- *
- * No expected-consumption assumptions are made
- * here. Those will be introduced in the next
- * intelligence layer.
+ * Rules:
+ * - Only records belonging to the requested farm are used.
+ * - Archived flocks are excluded.
+ * - Consumption is grouped by flock.
+ * - Only the selected reporting period is counted.
+ * - No assumed feed requirements are introduced.
+ * - All database result pages are included.
  */
 export async function getFeedIntelligence(
   farmId: string,
   period: FeedIntelligencePeriod,
   flockId?: string
 ): Promise<FeedIntelligenceResult> {
-  const daysInPeriod =
-    getDaysInPeriod(
-      period.from,
-      period.to
+  if (!farmId) {
+    throw new Error(
+      "A farm must be selected to calculate Feed Intelligence."
     );
-
-  /*
-   * Get flocks belonging to this farm.
-   *
-   * Archived flocks are excluded because this
-   * page is intended for operational analysis.
-   */
-  let flockQuery =
-    supabase
-      .from("flocks")
-      .select(
-        "id, flock_name, quantity"
-      )
-      .eq(
-        "farm_id",
-        farmId
-      )
-      .is(
-        "archived_at",
-        null
-      );
-
-  if (flockId) {
-    flockQuery =
-      flockQuery.eq(
-        "id",
-        flockId
-      );
   }
 
-  const {
-    data: flocks,
-    error: flockError,
-  } = await flockQuery.order(
-    "flock_name"
+  if (!period?.from || !period?.to) {
+    throw new Error(
+      "A valid Feed Intelligence date range is required."
+    );
+  }
+
+  const daysInPeriod = getDaysInPeriod(
+    period.from,
+    period.to
   );
 
-  if (flockError) {
-    throw flockError;
-  }
+  const flocks = await getAllActiveFlocks(
+    farmId,
+    flockId
+  );
 
-  if (!flocks?.length) {
+  if (flocks.length === 0) {
     return {
       totalFeedConsumedKg: 0,
       averageDailyFeedKg: 0,
@@ -122,137 +244,86 @@ export async function getFeedIntelligence(
     };
   }
 
-  const flockIds =
-    flocks.map(
-      (flock) =>
-        flock.id
-    );
+  const feedRecords = await getFeedRecordsForPeriod(
+    farmId,
+    period
+  );
 
-  /*
-   * Get actual feed records for the selected
-   * reporting period and selected flocks.
-   */
-  const {
-    data: feedRecords,
-    error: feedError,
-  } =
-    await supabase
-      .from("feed_records")
-      .select(
-        "flock_id, quantity_kg, feed_date"
-      )
-      .eq(
-        "farm_id",
-        farmId
-      )
-      .in(
-        "flock_id",
-        flockIds
-      )
-      .gte(
-        "feed_date",
-        period.from
-      )
-      .lte(
-        "feed_date",
-        period.to
-      );
+  const selectedFlockIds = new Set(
+    flocks.map((flock) => flock.id)
+  );
 
-  if (feedError) {
-    throw feedError;
-  }
+  const consumptionByFlock = new Map<
+    string,
+    FeedConsumptionRecord[]
+  >();
 
-  /*
-   * Group actual feed consumption by flock.
-   */
-  const consumptionByFlock =
-    new Map<
-      string,
-      number
-    >();
+  for (const record of feedRecords) {
+    const recordFlockId = record.flock_id;
 
-  for (const record of
-    feedRecords || []) {
-    const current =
-      consumptionByFlock.get(
-        record.flock_id
-      ) || 0;
+    if (
+      !recordFlockId ||
+      !selectedFlockIds.has(recordFlockId)
+    ) {
+      continue;
+    }
+
+    const existing =
+      consumptionByFlock.get(recordFlockId) || [];
+
+    existing.push(record);
 
     consumptionByFlock.set(
-      record.flock_id,
-      current +
-        Number(
-          record.quantity_kg || 0
-        )
+      recordFlockId,
+      existing
     );
   }
 
-  const performance =
-    flocks.map(
-      (flock) => {
-        const feedConsumedKg =
-          consumptionByFlock.get(
-            flock.id
-          ) || 0;
+  const performance: FlockFeedPerformance[] =
+    flocks.map((flock) => {
+      const records =
+        consumptionByFlock.get(flock.id) || [];
 
-        const startingBirds =
-          Number(
-            flock.quantity || 0
-          );
+      const feedConsumedKg = roundKg(
+        sumFeedConsumption(records)
+      );
 
-        return {
-          flockId:
-            flock.id,
+      const startingBirds = Math.max(
+        0,
+        toFiniteNumber(flock.quantity)
+      );
 
-          flockName:
-            flock.flock_name ||
-            "Unnamed Flock",
+      return {
+        flockId: flock.id,
+        flockName:
+          flock.flock_name || "Unnamed Flock",
+        startingBirds,
+        feedConsumedKg,
+        averageDailyFeedKg: roundKg(
+          feedConsumedKg / daysInPeriod
+        ),
+        feedPerStartingBirdKg:
+          startingBirds > 0
+            ? roundKg(feedConsumedKg / startingBirds)
+            : 0,
+        daysInPeriod,
+      };
+    });
 
-          startingBirds,
-
-          feedConsumedKg,
-
-          averageDailyFeedKg:
-            feedConsumedKg /
-            daysInPeriod,
-
-          /*
-           * V1 uses starting flock quantity.
-           *
-           * We will replace/expand this with a
-           * period-aware bird population calculation
-           * when we introduce the historical population
-           * intelligence layer.
-           */
-          feedPerStartingBirdKg:
-            startingBirds > 0
-              ? feedConsumedKg /
-                startingBirds
-              : 0,
-
-          daysInPeriod,
-        };
-      }
-    );
-
-  const totalFeedConsumedKg =
+  const totalFeedConsumedKg = roundKg(
     performance.reduce(
-      (sum, flock) =>
-        sum +
-        flock.feedConsumedKg,
+      (total, flock) =>
+        total + flock.feedConsumedKg,
       0
-    );
+    )
+  );
 
   return {
     totalFeedConsumedKg,
-
-    averageDailyFeedKg:
-      totalFeedConsumedKg /
-      daysInPeriod,
-
-    flockCount:
-      performance.length,
-
+    averageDailyFeedKg: roundKg(
+      totalFeedConsumedKg / daysInPeriod
+    ),
+    flockCount: performance.length,
     flocks: performance,
   };
 }

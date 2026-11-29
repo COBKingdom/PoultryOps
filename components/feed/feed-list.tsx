@@ -8,10 +8,35 @@ type Props = {
   onEdit: (record: any) => void;
 };
 
+function formatQuantity(value: unknown): string {
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return "0";
+  }
+
+  const quantity = Number(value);
+
+  if (!Number.isFinite(quantity)) {
+    return "0";
+  }
+
+  return quantity.toLocaleString(undefined, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
 export default function FeedList({
   records,
   onEdit,
 }: Props) {
+  const safeRecords = Array.isArray(records)
+    ? records
+    : [];
+
   return (
     <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
       <div className="mb-6">
@@ -24,7 +49,7 @@ export default function FeedList({
         </p>
       </div>
 
-      {records.length === 0 ? (
+      {safeRecords.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center">
           <p className="text-lg font-semibold text-slate-700">
             No feed records found
@@ -36,7 +61,7 @@ export default function FeedList({
         </div>
       ) : (
         <div className="space-y-4">
-          {records.map((record) => (
+          {safeRecords.map((record) => (
             <div
               key={record.id}
               className="
@@ -48,7 +73,6 @@ export default function FeedList({
                 transition-all
               "
             >
-              {/* Header */}
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <h3 className="font-bold text-lg text-slate-900 truncate">
@@ -57,7 +81,7 @@ export default function FeedList({
                   </h3>
 
                   <p className="text-sm text-slate-500 mt-1">
-                    {record.feed_date}
+                    {record.feed_date || "Date not recorded"}
                   </p>
                 </div>
 
@@ -87,7 +111,6 @@ export default function FeedList({
                 </button>
               </div>
 
-              {/* Feed Details */}
               <div className="mt-4 grid grid-cols-2 gap-4">
                 <div>
                   <p className="text-xs uppercase tracking-wide text-slate-500">
@@ -105,13 +128,7 @@ export default function FeedList({
                   </p>
 
                   <p className="text-2xl font-bold text-slate-900 mt-1">
-                    {Number(
-                      record.quantity_kg
-                    ).toLocaleString(undefined, {
-                      minimumFractionDigits: 0,
-                      maximumFractionDigits: 2,
-                    })}{" "}
-                    kg
+                    {formatQuantity(record.quantity_kg)} kg
                   </p>
                 </div>
               </div>

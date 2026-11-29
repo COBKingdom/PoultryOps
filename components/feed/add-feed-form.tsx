@@ -5,6 +5,8 @@ import { useState } from "react";
 
 import { createFeedRecord } from "@/lib/feed";
 import { FEED_TYPES } from "@/lib/feed-types";
+import { getLocalDateString } from "@/lib/date-utils";
+
 import SaveButton from "@/components/ui/save-button";
 
 type Props = {
@@ -23,20 +25,34 @@ export default function AddFeedForm({
   const [quantityKg, setQuantityKg] = useState("");
 
   const [recordDate, setRecordDate] = useState(
-    new Date().toISOString().split("T")[0]
+    getLocalDateString()
   );
 
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
   async function handleSave() {
+    if (loading) return;
+
+    setErrorMessage("");
+
     if (!farmId || !flockId || !feedType || !recordDate) {
+      setErrorMessage(
+        "Please complete all required fields."
+      );
       return;
     }
 
     const quantity = Number(quantityKg);
 
-    if (!Number.isFinite(quantity) || quantity <= 0) {
+    if (
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
+      setErrorMessage(
+        "Enter a valid feed quantity greater than zero."
+      );
       return;
     }
 
@@ -62,7 +78,16 @@ export default function AddFeedForm({
         setSuccess(false);
       }, 2000);
     } catch (error) {
-      console.error("Error saving feed record:", error);
+      console.error(
+        "Error saving feed record:",
+        error
+      );
+
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to save feed record. Please try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -84,14 +109,18 @@ export default function AddFeedForm({
         <input
           type="date"
           value={recordDate}
-          onChange={(e) => setRecordDate(e.target.value)}
+          onChange={(e) =>
+            setRecordDate(e.target.value)
+          }
           className="w-full border rounded-xl p-4"
           required
         />
 
         <select
           value={flockId}
-          onChange={(e) => setFlockId(e.target.value)}
+          onChange={(e) =>
+            setFlockId(e.target.value)
+          }
           className="w-full border rounded-xl p-4"
           required
         >
@@ -111,7 +140,9 @@ export default function AddFeedForm({
 
         <select
           value={feedType}
-          onChange={(e) => setFeedType(e.target.value)}
+          onChange={(e) =>
+            setFeedType(e.target.value)
+          }
           className="w-full border rounded-xl p-4"
           required
         >
@@ -135,10 +166,18 @@ export default function AddFeedForm({
           step="any"
           placeholder="Quantity (kg)"
           value={quantityKg}
-          onChange={(e) => setQuantityKg(e.target.value)}
+          onChange={(e) =>
+            setQuantityKg(e.target.value)
+          }
           className="w-full border rounded-xl p-4"
           required
         />
+
+        {errorMessage && (
+          <p className="text-sm text-red-600">
+            {errorMessage}
+          </p>
+        )}
 
         <SaveButton
           loading={loading}

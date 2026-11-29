@@ -4,10 +4,12 @@
 import { useEffect, useState } from "react";
 
 import { updateFeedRecord } from "@/lib/feed";
+
 import {
   normalizeFeedType,
   getFeedTypeOptions,
 } from "@/lib/feed-types";
+
 import { getLocalDateString } from "@/lib/date-utils";
 
 import { canEdit } from "@/lib/permissions/governance";
@@ -37,10 +39,6 @@ export default function EditFeedForm({
     record?.flock_id || ""
   );
 
-  /*
-   * Display historical feed labels using
-   * their canonical equivalents.
-   */
   const [feedType, setFeedType] = useState(
     normalizeFeedType(record?.feed_type || "")
   );
@@ -49,6 +47,7 @@ export default function EditFeedForm({
     record?.quantity_kg?.toString() || ""
   );
 
+  // Preserve the existing date handling.
   const [recordDate, setRecordDate] = useState(
     record?.feed_date || getLocalDateString()
   );
@@ -59,9 +58,9 @@ export default function EditFeedForm({
   const [governanceError, setGovernanceError] =
     useState<string | null>(null);
 
-  /*
-   * Preserve the existing record-editing governance.
-   */
+  const [errorMessage, setErrorMessage] =
+    useState<string | null>(null);
+
   useEffect(() => {
     const governanceResult = canEdit(
       {
@@ -86,16 +85,29 @@ export default function EditFeedForm({
       return;
     }
 
+    setErrorMessage(null);
+
     const quantity = Number(quantityKg);
 
     if (
       !record?.id ||
       !flockId ||
       !feedType ||
-      !recordDate ||
+      !recordDate
+    ) {
+      setErrorMessage(
+        "Please complete all required fields."
+      );
+      return;
+    }
+
+    if (
       !Number.isFinite(quantity) ||
       quantity <= 0
     ) {
+      setErrorMessage(
+        "Enter a valid feed quantity greater than zero."
+      );
       return;
     }
 
@@ -105,13 +117,7 @@ export default function EditFeedForm({
       await updateFeedRecord(record.id, {
         flock_id: flockId,
         feed_date: recordDate,
-
-        /*
-         * Save the canonical feed-type label
-         * when the record is explicitly edited.
-         */
         feed_type: normalizeFeedType(feedType),
-
         quantity_kg: quantity,
       });
 
@@ -128,16 +134,19 @@ export default function EditFeedForm({
         "Failed to update feed record:",
         error
       );
+
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to update feed record. Please try again."
+      );
     } finally {
       setLoading(false);
     }
   }
 
-  /*
-   * Preserve unknown historical labels when
-   * editing existing records.
-   */
-  const availableFeedTypes = getFeedTypeOptions(feedType);
+  const availableFeedTypes =
+    getFeedTypeOptions(feedType);
 
   if (governanceError) {
     return (
@@ -288,6 +297,12 @@ export default function EditFeedForm({
             required
           />
         </div>
+
+        {errorMessage && (
+          <p className="text-sm text-red-600">
+            {errorMessage}
+          </p>
+        )}
 
         <SaveButton
           loading={loading}

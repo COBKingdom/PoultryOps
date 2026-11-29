@@ -2,47 +2,20 @@
 import { supabase } from "@/lib/supabase";
 
 import {
-  normalizeFeedType,
-} from "@/lib/feed-types";
+  DEFAULT_FEED_BAG_WEIGHT_KG,
+  getPurchaseQuantityKg,
+  getPurchaseQuantityBags,
+  getPurchaseTotalPrice,
+  sumFeedPurchases,
+} from "@/lib/feed-calculations";
 
-/*
- * PoultryOps Feed Inventory
- *
- * Purchasing is recorded in BAGS.
- *
- * Standard bag weight:
- *   25 kg
- *
- * Operational calculations remain in KG.
- *
- * Example:
- *
- *   4 bags × 25 kg = 100 kg
- *   ₦12,500 per bag
- *   Total purchase = ₦50,000
- *
- * Database representation:
- *
- *   quantity_bags  = number of bags purchased
- *   bag_weight_kg  = weight of each bag
- *   bag_price      = price of one bag
- *   total_price    = total purchase cost
- *   quantity_kg    = operational KG equivalent
- *
- * Legacy fields are also maintained:
- *
- *   unit_price = price per KG
- *   cost       = total purchase cost
- *
- * This keeps existing PoultryOps calculations working
- * without disrupting existing subscribers or data.
- */
+import { normalizeFeedType } from "@/lib/feed-types";
 
-const DEFAULT_BAG_WEIGHT_KG = 25;
+const DEFAULT_BAG_WEIGHT_KG = DEFAULT_FEED_BAG_WEIGHT_KG;
+const PAGE_SIZE = 1000;
 
 export type FeedStockInput = {
   farm_id: string;
-
   purchase_date: string;
   feed_type: string;
 
@@ -51,103 +24,124 @@ export type FeedStockInput = {
 
   bag_price: number;
   total_price: number;
-
-  /*
-   * Operational quantity.
-   *
-   * Example:
-   * 4 bags × 25 kg = 100 kg
-   */
   quantity_kg: number;
 
   supplier: string;
-
-  /*
-   * The authenticated user who recorded
-   * the purchase.
-   *
-   * Required because the feed_inventory
-   * INSERT RLS policy requires:
-   *
-   * created_by = auth.uid()
-   */
   created_by: string;
 };
 
-/*
+type FeedStockUpdate = {
+  purchase_date: string;
+  feed_type: string;
+
+  quantity_bags: number;
+  bag_weight_kg: number;
+
+  bag_price: number;
+  total_price: number;
+
+  quantity_kg: number;
+  supplier: string;
+};
+
+function toFiniteNumber(value: unknown): number {
+  if (value === null || value === undefined || value === "") {
+    return 0;
+  }
+
+  const number = Number(value);
+
+  return Number.isFinite(number) ? number : 0;
+}
+
+function roundNumber(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function resolveBagWeight(value: unknown): number {
+  const weight = toFiniteNumber(value);
+
+  return weight > 0 ? weight : DEFAULT_BAG_WEIGHT_KG;
+}
+
+function calculatePurchaseValues(input: {
+  quantity_bags: unknown;
+  bag_weight_kg: unknown;
+  bag_price: unknown;
+}) {
+  const bags = toFiniteNumber(input.quantity_bags);
+  const bagWeight = resolveBagWeight(input.bag_weight_kg);
+  const bagPrice = toFiniteNumber(input.bag_price);
+
+  if (
+    bags <= 0 ||
+    bagPrice < 0 ||
+    !Number.isFinite(bags * bagWeight) ||
+    !Number.isFinite(bags * bagPrice)
+  ) {
+    throw new Error("Invalid feed purchase quantities or prices.");
+  }
+
+  const quantityKg = roundNumber(bags * bagWeight);
+  const totalPrice = roundNumber(bags * bagPrice);
+
+  return {
+    quantityBags: bags,
+    bagWeightKg: bagWeight,
+    bagPrice,
+    quantityKg,
+    totalPrice,
+    unitPrice: quantityKg > 0 ? totalPrice / quantityKg : 0,
+  };
+}
+
+/**
  * Create a new feed inventory purchase.
+ *
+ * All purchase quantities are calculated from:
+ *
+ * Bags × bag weight = total KG
+ * Bags × bag price = total purchase cost
+ *
+ * The calculated values are stored consistently
+ * in both current and legacy database fields.
  */
-export async function createFeedStock(
-  record: FeedStockInput
-) {
-  const bagWeight =
-    record.bag_weight_kg ||
-    DEFAULT_BAG_WEIGHT_KG;
+export async function createFeedStock(record: FeedStockInput) {
+  if (!record.farm_id || !record.created_by || !record.purchase_date) {
+    throw new Error("Missing required feed purchase information.");
+  }
 
-  const { data, error } =
-    await supabase
-      .from("feed_inventory")
-      .insert({
-        /*
-         * Farm ownership.
-         */
-        farm_id:
-          record.farm_id,
+  const values = calculatePurchaseValues({
+    quantity_bags: record.quantity_bags,
+    bag_weight_kg: record.bag_weight_kg,
+    bag_price: record.bag_price,
+  });
 
-        /*
-         * Purchase information.
-         */
-        purchase_date:
-          record.purchase_date,
+  const { data, error } = await supabase
+    .from("feed_inventory")
+    .insert({
+      farm_id: record.farm_id,
+      purchase_date: record.purchase_date,
+      feed_type: normalizeFeedType(record.feed_type),
 
-        feed_type:
-          normalizeFeedType(record.feed_type),
+      quantity_bags: values.quantityBags,
+      bag_weight_kg: values.bagWeightKg,
+      bag_price: values.bagPrice,
 
-        quantity_bags:
-          record.quantity_bags,
+      total_price: values.totalPrice,
+      quantity_kg: values.quantityKg,
 
-        bag_weight_kg:
-          bagWeight,
+      // Legacy compatibility: price per KG.
+      unit_price: values.unitPrice,
 
-        bag_price:
-          record.bag_price,
+      // Legacy compatibility: total purchase cost.
+      cost: values.totalPrice,
 
-        total_price:
-          record.total_price,
-
-        /*
-         * Operational KG quantity.
-         */
-        quantity_kg:
-          record.quantity_kg,
-
-        /*
-         * Legacy compatibility.
-         *
-         * unit_price is price per KG.
-         */
-        unit_price:
-          record.bag_price /
-          bagWeight,
-
-        /*
-         * Existing code may still
-         * reference cost.
-         */
-        cost:
-          record.total_price,
-
-        supplier:
-          record.supplier || null,
-
-        /*
-         * Required by INSERT RLS.
-         */
-        created_by:
-          record.created_by,
-      })
-      .select()
-      .single();
+      supplier: record.supplier?.trim() || null,
+      created_by: record.created_by,
+    })
+    .select()
+    .single();
 
   if (error) {
     throw error;
@@ -156,18 +150,24 @@ export async function createFeedStock(
   return data;
 }
 
-/*
- * Get all feed inventory purchases
- * belonging to a farm.
+/**
+ * Load every feed purchase belonging to a farm.
  *
- * The profiles relationship allows the UI
- * to display who recorded each purchase.
+ * Results are fetched in batches so older purchases
+ * are not silently excluded by the Supabase row limit.
  */
-export async function getFeedInventory(
-  farmId: string
-) {
-  const { data, error } =
-    await supabase
+export async function getFeedInventory(farmId: string) {
+  if (!farmId) {
+    return [];
+  }
+
+  const allRecords: any[] = [];
+  let start = 0;
+
+  while (true) {
+    const end = start + PAGE_SIZE - 1;
+
+    const { data, error } = await supabase
       .from("feed_inventory")
       .select(`
         *,
@@ -177,284 +177,150 @@ export async function getFeedInventory(
         )
       `)
       .eq("farm_id", farmId)
-      .order(
-        "purchase_date",
-        {
-          ascending: false,
-        }
-      )
-      .order(
-        "created_at",
-        {
-          ascending: false,
-        }
-      );
+      .order("purchase_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(start, end);
 
-  if (error) {
-    throw error;
+    if (error) {
+      throw error;
+    }
+
+    const batch = data || [];
+
+    allRecords.push(...batch);
+
+    if (batch.length < PAGE_SIZE) {
+      break;
+    }
+
+    start += PAGE_SIZE;
   }
 
-  return data || [];
+  return allRecords;
 }
 
-/*
+/**
  * Get total feed purchased in KG.
  *
- * All operational calculations remain KG-based.
+ * Uses the same calculation engine as the inventory
+ * summary and purchase detail displays.
  *
- * New records:
- *   quantity_kg is used directly.
- *
- * Legacy records:
- *   quantity_kg may be missing/zero,
- *   so quantity_bags × bag_weight_kg
- *   is used as a fallback.
+ * Historical records without quantity_kg are resolved
+ * using bags × recorded bag weight, falling back to 25 kg.
  */
-export async function getTotalFeedPurchased(
-  farmId: string
-) {
-  const { data, error } =
-    await supabase
-      .from("feed_inventory")
-      .select(
-        "quantity_kg, quantity_bags, bag_weight_kg"
-      )
-      .eq("farm_id", farmId);
-
-  if (error) {
-    throw error;
+export async function getTotalFeedPurchased(farmId: string) {
+  if (!farmId) {
+    return 0;
   }
 
-  return (
-    data?.reduce(
-      (sum, row) => {
-        const quantityKg =
-          Number(
-            row.quantity_kg || 0
-          );
+  const allRecords: any[] = [];
+  let start = 0;
 
-        /*
-         * Prefer the stored operational
-         * KG quantity.
-         */
-        if (quantityKg > 0) {
-          return sum + quantityKg;
-        }
+  while (true) {
+    const end = start + PAGE_SIZE - 1;
 
-        /*
-         * Legacy/fallback calculation.
-         */
-        const bags =
-          Number(
-            row.quantity_bags || 0
-          );
+    const { data, error } = await supabase
+      .from("feed_inventory")
+      .select("quantity_kg, quantity_bags, bag_weight_kg")
+      .eq("farm_id", farmId)
+      .order("id", { ascending: true })
+      .range(start, end);
 
-        const bagWeight =
-          Number(
-            row.bag_weight_kg ||
-              DEFAULT_BAG_WEIGHT_KG
-          );
+    if (error) {
+      throw error;
+    }
 
-        return (
-          sum +
-          bags * bagWeight
-        );
-      },
-      0
-    ) || 0
-  );
+    const batch = data || [];
+
+    allRecords.push(...batch);
+
+    if (batch.length < PAGE_SIZE) {
+      break;
+    }
+
+    start += PAGE_SIZE;
+  }
+
+  return sumFeedPurchases(allRecords);
 }
 
-/*
- * Convert a feed purchase record into
- * the standard PoultryOps purchasing model.
+/**
+ * Convert a feed purchase into the standard
+ * PoultryOps purchasing model.
  *
- * This supports both:
+ * Supports:
+ * - New bag-based purchase records.
+ * - Historical KG-based records.
+ * - Records with missing legacy bag details.
+ * - Legacy cost and price fields.
  *
- *   New records using bags
- *   Older records using KG
- *
- * so existing subscriber data continues
- * to display correctly.
+ * This function does not modify stored records.
  */
-export function getFeedPurchaseDetails(
-  record: any
-) {
-  const bagWeight =
-    Number(
-      record?.bag_weight_kg ||
-        DEFAULT_BAG_WEIGHT_KG
-    );
+export function getFeedPurchaseDetails(record: any) {
+  const safeRecord = record || {};
 
-  const quantityKg =
-    Number(
-      record?.quantity_kg || 0
-    );
+  const bagWeight = resolveBagWeight(safeRecord.bag_weight_kg);
 
-  let quantityBags =
-    Number(
-      record?.quantity_bags || 0
-    );
+  const quantityKg = getPurchaseQuantityKg(safeRecord);
+  const quantityBags = getPurchaseQuantityBags(safeRecord);
+  const totalPrice = getPurchaseTotalPrice(safeRecord);
 
-  /*
-   * If the record predates the bag model,
-   * derive bags from KG.
-   */
-  if (
-    quantityBags <= 0 &&
-    quantityKg > 0 &&
-    bagWeight > 0
-  ) {
-    quantityBags =
-      quantityKg /
-      bagWeight;
-  }
+  let bagPrice = toFiniteNumber(safeRecord.bag_price);
 
-  let totalPrice =
-    Number(
-      record?.total_price || 0
-    );
-
-  /*
-   * Legacy records may only have cost.
-   */
-  if (
-    totalPrice <= 0 &&
-    Number(
-      record?.cost || 0
-    ) > 0
-  ) {
-    totalPrice =
-      Number(record.cost);
-  }
-
-  let bagPrice =
-    Number(
-      record?.bag_price || 0
-    );
-
-  /*
-   * Legacy records may not have bag_price.
-   * Calculate it from total purchase cost.
-   */
-  if (
-    bagPrice <= 0 &&
-    quantityBags > 0 &&
-    totalPrice > 0
-  ) {
-    bagPrice =
-      totalPrice /
-      quantityBags;
+  if (bagPrice <= 0 && quantityBags > 0 && totalPrice > 0) {
+    bagPrice = totalPrice / quantityBags;
   }
 
   return {
-    quantityBags,
-
-    bagWeightKg:
-      bagWeight,
-
-    /*
-     * Operational quantity is always KG.
-     */
-    quantityKg:
-      quantityKg > 0
-        ? quantityKg
-        : quantityBags *
-          bagWeight,
-
-    /*
-     * Price of one standard bag.
-     */
-    bagPrice,
-
-    /*
-     * Total purchase cost.
-     */
-    totalPrice,
+    quantityBags: roundNumber(quantityBags),
+    bagWeightKg: bagWeight,
+    quantityKg: roundNumber(quantityKg),
+    bagPrice: roundNumber(bagPrice),
+    totalPrice: roundNumber(totalPrice),
   };
 }
 
-/*
+/**
  * Update an existing feed purchase.
  *
- * farm_id and created_by are deliberately
- * NOT changed here.
- *
- * The existing record remains associated
- * with its farm and original recorder.
+ * farm_id and created_by are deliberately preserved.
+ * The original farm association and recorder are not changed.
  */
 export async function updateFeedStock(
   id: string,
-  updates: {
-    purchase_date: string;
-    feed_type: string;
-
-    quantity_bags: number;
-    bag_weight_kg: number;
-
-    bag_price: number;
-    total_price: number;
-
-    quantity_kg: number;
-
-    supplier: string;
-  }
+  updates: FeedStockUpdate
 ) {
-  const bagWeight =
-    updates.bag_weight_kg ||
-    DEFAULT_BAG_WEIGHT_KG;
+  if (!id || !updates.purchase_date || !updates.feed_type) {
+    throw new Error("Missing required feed purchase information.");
+  }
 
-  const { error } =
-    await supabase
-      .from("feed_inventory")
-      .update({
-        purchase_date:
-          updates.purchase_date,
+  const values = calculatePurchaseValues({
+    quantity_bags: updates.quantity_bags,
+    bag_weight_kg: updates.bag_weight_kg,
+    bag_price: updates.bag_price,
+  });
 
-        /*
-         * Preserve the existing update behaviour.
-         * The edit form handles normalization.
-         */
-        feed_type:
-          updates.feed_type,
+  const { error } = await supabase
+    .from("feed_inventory")
+    .update({
+      purchase_date: updates.purchase_date,
+      feed_type: normalizeFeedType(updates.feed_type),
 
-        quantity_bags:
-          updates.quantity_bags,
+      quantity_bags: values.quantityBags,
+      bag_weight_kg: values.bagWeightKg,
+      bag_price: values.bagPrice,
 
-        bag_weight_kg:
-          bagWeight,
+      total_price: values.totalPrice,
+      quantity_kg: values.quantityKg,
 
-        bag_price:
-          updates.bag_price,
+      // Keep legacy fields synchronized.
+      unit_price: values.unitPrice,
+      cost: values.totalPrice,
 
-        total_price:
-          updates.total_price,
-
-        /*
-         * Operational KG quantity.
-         */
-        quantity_kg:
-          updates.quantity_kg,
-
-        /*
-         * Legacy compatibility.
-         *
-         * Price per KG.
-         */
-        unit_price:
-          updates.bag_price /
-          bagWeight,
-
-        /*
-         * Legacy compatibility.
-         */
-        cost:
-          updates.total_price,
-
-        supplier:
-          updates.supplier || null,
-      })
-      .eq("id", id);
+      supplier: updates.supplier?.trim() || null,
+    })
+    .eq("id", id);
 
   if (error) {
     throw error;
