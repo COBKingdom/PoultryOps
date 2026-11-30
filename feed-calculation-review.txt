@@ -1,0 +1,3718 @@
+
+
+========== components/feed/add-feed-form.tsx ==========
+
+
+"use client";
+
+import { useState } from "react";
+
+import { createFeedRecord } from "@/lib/feed";
+import { FEED_TYPES } from "@/lib/feed-types";
+import SaveButton from "@/components/ui/save-button";
+
+type Props = {
+  farmId: string;
+  flocks: any[];
+  onSaved?: () => Promise<void> | void;
+};
+
+export default function AddFeedForm({
+  farmId,
+  flocks,
+  onSaved,
+}: Props) {
+  const [flockId, setFlockId] = useState("");
+  const [feedType, setFeedType] = useState("");
+  const [quantityKg, setQuantityKg] = useState("");
+
+  const [recordDate, setRecordDate] = useState(
+    new Date().toISOString().split("T")[0]
+  );
+
+  const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+
+  async function handleSave() {
+    if (!farmId || !flockId || !feedType || !recordDate) {
+      return;
+    }
+
+    const quantity = Number(quantityKg);
+
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      await createFeedRecord({
+        farm_id: farmId,
+        flock_id: flockId,
+        feed_date: recordDate,
+        feed_type: feedType,
+        quantity_kg: quantity,
+      });
+
+      await onSaved?.();
+
+      setFeedType("");
+      setQuantityKg("");
+
+      setSuccess(true);
+
+      setTimeout(() => {
+        setSuccess(false);
+      }, 2000);
+    } catch (error) {
+      console.error("Error saving feed record:", error);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+      <h2 className="text-2xl font-bold mb-6">
+        Record Feed
+      </h2>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSave();
+        }}
+        className="space-y-4"
+      >
+        <input
+          type="date"
+          value={recordDate}
+          onChange={(e) => setRecordDate(e.target.value)}
+          className="w-full border rounded-xl p-4"
+          required
+        />
+
+        <select
+          value={flockId}
+          onChange={(e) => setFlockId(e.target.value)}
+          className="w-full border rounded-xl p-4"
+          required
+        >
+          <option value="">
+            Select Flock
+          </option>
+
+          {flocks.map((flock) => (
+            <option
+              key={flock.id}
+              value={flock.id}
+            >
+              {flock.flock_name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={feedType}
+          onChange={(e) => setFeedType(e.target.value)}
+          className="w-full border rounded-xl p-4"
+          required
+        >
+          <option value="">
+            Select Feed Type
+          </option>
+
+          {FEED_TYPES.map((type) => (
+            <option
+              key={type}
+              value={type}
+            >
+              {type}
+            </option>
+          ))}
+        </select>
+
+        <input
+          type="number"
+          min="0.01"
+          step="any"
+          placeholder="Quantity (kg)"
+          value={quantityKg}
+          onChange={(e) => setQuantityKg(e.target.value)}
+          className="w-full border rounded-xl p-4"
+          required
+        />
+
+        <SaveButton
+          loading={loading}
+          success={success}
+          label="Save Feed"
+        />
+      </form>
+    </div>
+  );
+}
+
+
+========== components/feed/edit-feed-form.tsx ==========
+
+
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { updateFeedRecord } from "@/lib/feed";
+import {
+  normalizeFeedType,
+  getFeedTypeOptions,
+} from "@/lib/feed-types";
+import { getLocalDateString } from "@/lib/date-utils";
+
+import { canEdit } from "@/lib/permissions/governance";
+
+import SaveButton from "@/components/ui/save-button";
+
+import { X } from "lucide-react";
+
+type Props = {
+  record: any;
+  flocks: any[];
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+  user: any;
+  profile?: any;
+};
+
+export default function EditFeedForm({
+  record,
+  flocks,
+  onClose,
+  onSaved,
+  user,
+  profile,
+}: Props) {
+  const [flockId, setFlockId] = useState(
+    record?.flock_id || ""
+  );
+
+  /*
+   * Display historical feed labels using
+   * their canonical equivalents.
+   */
+  const [feedType, setFeedType] = useState(
+    normalizeFeedType(record?.feed_type || "")
+  );
+
+  const [quantityKg, setQuantityKg] = useState(
+    record?.quantity_kg?.toString() || ""
+  );
+
+  const [recordDate, setRecordDate] = useState(
+    record?.feed_date || getLocalDateString()
+  );
+
+  const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+
+  const [governanceError, setGovernanceError] =
+    useState<string | null>(null);
+
+  /*
+   * Preserve the existing record-editing governance.
+   */
+  useEffect(() => {
+    const governanceResult = canEdit(
+      {
+        id: user?.id || "",
+        role: profile?.role || "",
+      },
+      record
+    );
+
+    if (!governanceResult.allowed) {
+      setGovernanceError(
+        governanceResult.reason ||
+          "You cannot edit this record at this time."
+      );
+    } else {
+      setGovernanceError(null);
+    }
+  }, [user, profile, record]);
+
+  async function handleSave() {
+    if (governanceError || loading) {
+      return;
+    }
+
+    const quantity = Number(quantityKg);
+
+    if (
+      !record?.id ||
+      !flockId ||
+      !feedType ||
+      !recordDate ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      await updateFeedRecord(record.id, {
+        flock_id: flockId,
+        feed_date: recordDate,
+
+        /*
+         * Save the canonical feed-type label
+         * when the record is explicitly edited.
+         */
+        feed_type: normalizeFeedType(feedType),
+
+        quantity_kg: quantity,
+      });
+
+      await onSaved?.();
+
+      setSuccess(true);
+
+      setTimeout(() => {
+        setSuccess(false);
+        onClose();
+      }, 1500);
+    } catch (error) {
+      console.error(
+        "Failed to update feed record:",
+        error
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  /*
+   * Preserve unknown historical labels when
+   * editing existing records.
+   */
+  const availableFeedTypes = getFeedTypeOptions(feedType);
+
+  if (governanceError) {
+    return (
+      <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+        <div className="flex items-center justify-between mb-6">
+          <h2 className="text-2xl font-bold text-slate-900">
+            Edit Feed Record
+          </h2>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            aria-label="Close"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-red-50 border border-red-200 p-4 mb-4">
+          <p className="text-red-700 text-sm">
+            {governanceError}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full rounded-xl border border-slate-200 px-6 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-all"
+        >
+          Close
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+      <div className="flex items-center justify-between mb-6">
+        <h2 className="text-2xl font-bold text-slate-900">
+          Edit Feed Record
+        </h2>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+          aria-label="Close"
+        >
+          <X size={20} />
+        </button>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSave();
+        }}
+        className="space-y-4"
+      >
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Record Date
+          </label>
+
+          <input
+            type="date"
+            value={recordDate}
+            onChange={(e) =>
+              setRecordDate(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Select Flock
+          </label>
+
+          <select
+            value={flockId}
+            onChange={(e) =>
+              setFlockId(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          >
+            <option value="">
+              Select Flock
+            </option>
+
+            {flocks.map((flock) => (
+              <option
+                key={flock.id}
+                value={flock.id}
+              >
+                {flock.flock_name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Feed Type
+          </label>
+
+          <select
+            value={feedType}
+            onChange={(e) =>
+              setFeedType(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          >
+            <option value="">
+              Select Feed Type
+            </option>
+
+            {availableFeedTypes.map((type) => (
+              <option
+                key={type}
+                value={type}
+              >
+                {type}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Quantity (kg)
+          </label>
+
+          <input
+            type="number"
+            min="0.01"
+            step="any"
+            placeholder="Enter quantity in kg"
+            value={quantityKg}
+            onChange={(e) =>
+              setQuantityKg(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <SaveButton
+          loading={loading}
+          success={success}
+          label="Update Feed"
+        />
+      </form>
+    </div>
+  );
+}
+
+
+========== components/feed/feed-list.tsx ==========
+
+
+import { Pencil } from "lucide-react";
+
+import { normalizeFeedType } from "@/lib/feed-types";
+
+type Props = {
+  records: any[];
+  onEdit: (record: any) => void;
+};
+
+export default function FeedList({
+  records,
+  onEdit,
+}: Props) {
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+      <div className="mb-6">
+        <h2 className="text-2xl font-bold text-slate-900">
+          Feed Records
+        </h2>
+
+        <p className="text-slate-500 mt-1">
+          Recent feeding activity
+        </p>
+      </div>
+
+      {records.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center">
+          <p className="text-lg font-semibold text-slate-700">
+            No feed records found
+          </p>
+
+          <p className="text-sm text-slate-500 mt-2">
+            Try changing the flock, date range, or search.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {records.map((record) => (
+            <div
+              key={record.id}
+              className="
+                rounded-2xl
+                border
+                border-slate-200
+                p-5
+                hover:shadow-md
+                transition-all
+              "
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-lg text-slate-900 truncate">
+                    {record.flocks?.flock_name ||
+                      "Unknown Flock"}
+                  </h3>
+
+                  <p className="text-sm text-slate-500 mt-1">
+                    {record.feed_date}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onEdit(record)}
+                  className="
+                    shrink-0
+                    rounded-xl
+                    border
+                    border-blue-200
+                    bg-blue-50
+                    px-4
+                    py-2
+                    text-sm
+                    font-semibold
+                    text-blue-700
+                    transition
+                    hover:bg-blue-100
+                    flex
+                    items-center
+                    gap-2
+                  "
+                >
+                  <Pencil size={16} />
+                  Edit
+                </button>
+              </div>
+
+              {/* Feed Details */}
+              <div className="mt-4 grid grid-cols-2 gap-4">
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-slate-500">
+                    Feed Type
+                  </p>
+
+                  <p className="text-lg font-semibold text-slate-900 mt-1">
+                    {normalizeFeedType(record.feed_type)}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-slate-500">
+                    Quantity
+                  </p>
+
+                  <p className="text-2xl font-bold text-slate-900 mt-1">
+                    {Number(
+                      record.quantity_kg
+                    ).toLocaleString(undefined, {
+                      minimumFractionDigits: 0,
+                      maximumFractionDigits: 2,
+                    })}{" "}
+                    kg
+                  </p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+========== components/feed/feed-summary.tsx ==========
+
+type Props = {
+  records: any[];
+};
+
+export default function FeedSummary({
+  records,
+}: Props) {
+  const totalConsumed =
+    records.reduce(
+      (sum, record) =>
+        sum +
+        Number(
+          record.quantity_kg
+        ),
+      0
+    );
+
+  const today =
+    new Date()
+      .toISOString()
+      .split("T")[0];
+
+  const todayConsumed =
+    records
+      .filter(
+        (record) =>
+          record.feed_date ===
+          today
+      )
+      .reduce(
+        (sum, record) =>
+          sum +
+          Number(
+            record.quantity_kg
+          ),
+        0
+      );
+
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+
+      {/* Today */}
+      <div className="relative min-w-0 overflow-hidden rounded-xl border border-blue-100 bg-white p-5 shadow-[4px_5px_0_rgba(37,99,235,0.09),0_8px_22px_rgba(15,23,42,0.07)]">
+        <div className="absolute inset-x-0 top-0 h-[3px] bg-blue-500/85" />
+
+        <div className="flex items-start justify-between gap-3 pt-1">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-slate-500">
+              Today
+            </div>
+
+            <div className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+              {Number(todayConsumed).toLocaleString(undefined, {
+                minimumFractionDigits: 0,
+                maximumFractionDigits: 2,
+              })}
+            </div>
+
+            <div className="mt-1 text-xs text-slate-400">
+              kg consumed today
+            </div>
+          </div>
+
+          <div className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full bg-amber-500 ring-4 ring-amber-100" />
+        </div>
+      </div>
+
+      {/* Records */}
+      <div className="relative min-w-0 overflow-hidden rounded-xl border border-blue-100 bg-white p-5 shadow-[4px_5px_0_rgba(37,99,235,0.09),0_8px_22px_rgba(15,23,42,0.07)]">
+        <div className="absolute inset-x-0 top-0 h-[3px] bg-blue-500/85" />
+
+        <div className="flex items-start justify-between gap-3 pt-1">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-slate-500">
+              Records
+            </div>
+
+            <div className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+              {records.length}
+            </div>
+
+            <div className="mt-1 text-xs text-slate-400">
+              Feed consumption records
+            </div>
+          </div>
+
+          <div className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full bg-blue-600 ring-4 ring-blue-100" />
+        </div>
+      </div>
+
+      {/* Total Consumed */}
+      <div className="relative min-w-0 overflow-hidden rounded-xl border border-blue-100 bg-white p-5 shadow-[4px_5px_0_rgba(37,99,235,0.09),0_8px_22px_rgba(15,23,42,0.07)]">
+        <div className="absolute inset-x-0 top-0 h-[3px] bg-blue-500/85" />
+
+        <div className="flex items-start justify-between gap-3 pt-1">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-slate-500">
+              Total Consumed
+            </div>
+
+            <div className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+              {Number(totalConsumed).toLocaleString(undefined, {
+                minimumFractionDigits: 0,
+                maximumFractionDigits: 2,
+              })}
+            </div>
+
+            <div className="mt-1 text-xs text-slate-400">
+              kg across all records
+            </div>
+          </div>
+
+          <div className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full bg-emerald-500 ring-4 ring-emerald-100" />
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+
+========== app/feed-intelligence/page.tsx ==========
+
+"use client";
+
+import {
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import {
+  BarChart3,
+  Brain,
+  Calculator,
+  CalendarDays,
+  ChevronDown,
+  Clock3,
+  Egg,
+  Package,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Wheat,
+} from "lucide-react";
+
+import AppShell from "@/components/layout/app-shell";
+
+import { useAuth } from "@/contexts/AuthContext";
+import { useCurrentFarm } from "@/hooks/useCurrentFarm";
+import { useFeedIntelligence } from "@/hooks/useFeedIntelligence";
+
+import { getFarmFlocks } from "@/lib/flocks";
+
+import FeedIntelligenceKpis from "@/components/feed-intelligence/feed-intelligence-kpis";
+import FlockFeedPerformance from "@/components/feed-intelligence/flock-feed-performance";
+
+type Flock = {
+  id: string;
+  flock_name: string;
+  quantity?: number;
+  startingBirds?: number;
+};
+
+type ProgrammeRow = {
+  week: number;
+  kgPerBird: string;
+};
+
+const PROGRAMME_WEEKS = Array.from(
+  { length: 12 },
+  (_, index) => ({
+    week: index + 1,
+    kgPerBird: "",
+  })
+);
+
+function formatDateInput(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function getDefaultFromDate() {
+  const date = new Date();
+  date.setDate(date.getDate() - 6);
+  return formatDateInput(date);
+}
+
+function getToday() {
+  return formatDateInput(new Date());
+}
+
+function formatNumber(value: number, decimals = 2) {
+  return Number(value || 0).toLocaleString(undefined, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: decimals,
+  });
+}
+
+function formatCurrency(value: number, currency = "NGN") {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 0,
+    }).format(Number(value || 0));
+  } catch {
+    return `₦${formatNumber(value, 0)}`;
+  }
+}
+
+export default function FeedIntelligencePage() {
+  const { user, profile, loading: authLoading } = useAuth();
+
+  const {
+    farm,
+    loading: farmLoading,
+  } = useCurrentFarm();
+
+  const farmId = farm?.id || profile?.farm_id;
+
+  const [flocks, setFlocks] = useState<Flock[]>([]);
+  const [loadingFlocks, setLoadingFlocks] = useState(true);
+
+  const [flockId, setFlockId] = useState("");
+  const [fromDate, setFromDate] = useState(getDefaultFromDate());
+  const [toDate, setToDate] = useState(getToday());
+
+  const [activeTab, setActiveTab] = useState<
+    "calculator" | "analytics"
+  >("calculator");
+
+  // Calculator inputs are deliberately farm-specific. We do not seed
+  // feeding recommendations, bird counts, bag sizes or prices.
+  const [calculatorFlockId, setCalculatorFlockId] = useState("");
+  const [numberOfWeeks, setNumberOfWeeks] = useState("");
+
+  const [programme, setProgramme] =
+    useState<ProgrammeRow[]>(PROGRAMME_WEEKS);
+
+  const [useCost, setUseCost] = useState(false);
+  const [feedPricePerKg, setFeedPricePerKg] = useState("");
+  const [bagSizeKg, setBagSizeKg] = useState("");
+  const [bagPrice, setBagPrice] = useState("");
+
+  const [calculated, setCalculated] = useState(false);
+  const [askQuestion, setAskQuestion] = useState("");
+  const [askAnswer, setAskAnswer] = useState<string | null>(null);
+
+  const period = useMemo(
+    () => ({
+      from: fromDate,
+      to: toDate,
+    }),
+    [fromDate, toDate]
+  );
+
+  const {
+    totalFeedConsumedKg,
+    averageDailyFeedKg,
+    flockCount,
+    flocks: performance,
+    loading,
+    error,
+    refresh,
+  } = useFeedIntelligence(
+    farmId,
+    period,
+    flockId || undefined
+  );
+
+  useEffect(() => {
+    async function loadFlocks() {
+      if (!farmId) {
+        setFlocks([]);
+        setLoadingFlocks(false);
+        return;
+      }
+
+      try {
+        setLoadingFlocks(true);
+
+        const data = await getFarmFlocks(farmId);
+
+        setFlocks((data || []) as Flock[]);
+      } catch (loadError) {
+        console.error(
+          "Failed to load flocks:",
+          loadError
+        );
+        setFlocks([]);
+      } finally {
+        setLoadingFlocks(false);
+      }
+    }
+
+    loadFlocks();
+  }, [farmId]);
+
+  const selectedFlock =
+    performance.length === 1
+      ? performance[0]
+      : undefined;
+
+  const calculatorFlock = useMemo(
+    () =>
+      flocks.find(
+        (flock) => flock.id === calculatorFlockId
+      ),
+    [flocks, calculatorFlockId]
+  );
+
+  const calculatorBirds =
+    typeof calculatorFlock?.quantity === "number"
+      ? Math.max(0, calculatorFlock.quantity)
+      : 0;
+
+  const calculatorWeekCount = Math.min(
+    12,
+    Math.max(0, Number(numberOfWeeks) || 0)
+  );
+
+  const calculationRows = useMemo(() => {
+    const birds = calculatorBirds;
+
+    return programme
+      .slice(0, calculatorWeekCount)
+      .map((row) => {
+        const kgPerBird = Number(row.kgPerBird);
+
+        return {
+          ...row,
+          kgPerBird,
+          feedRequired:
+            Number.isFinite(kgPerBird) && kgPerBird >= 0
+              ? birds * kgPerBird
+              : 0,
+        };
+      });
+  }, [calculatorBirds, calculatorWeekCount, programme]);
+
+  const hasCompleteProgramme =
+    Boolean(calculatorFlockId) &&
+    calculatorBirds > 0 &&
+    calculatorWeekCount > 0 &&
+    calculationRows.length === calculatorWeekCount &&
+    calculationRows.every(
+      (row) => row.kgPerBird > 0
+    );
+
+  const calculationResult = useMemo(() => {
+    const totalFeed = calculationRows.reduce(
+      (sum, row) => sum + row.feedRequired,
+      0
+    );
+
+    const averagePerWeek =
+      calculatorWeekCount > 0
+        ? totalFeed / calculatorWeekCount
+        : 0;
+
+    const perBird =
+      calculatorBirds > 0
+        ? totalFeed / calculatorBirds
+        : 0;
+
+    const bagSize = Math.max(0, Number(bagSizeKg) || 0);
+    const bags =
+      bagSize > 0
+        ? Math.ceil(totalFeed / bagSize)
+        : 0;
+
+    const kgPrice = Math.max(
+      0,
+      Number(feedPricePerKg) || 0
+    );
+    const pricePerBag = Math.max(
+      0,
+      Number(bagPrice) || 0
+    );
+
+    const costByKg = totalFeed * kgPrice;
+    const costByBag = bags * pricePerBag;
+
+    return {
+      totalFeed,
+      averagePerWeek,
+      perBird,
+      bags,
+      costByKg,
+      costByBag,
+    };
+  }, [
+    calculationRows,
+    calculatorBirds,
+    calculatorWeekCount,
+    bagSizeKg,
+    feedPricePerKg,
+    bagPrice,
+  ]);
+
+  function updateProgramme(
+    week: number,
+    value: string
+  ) {
+    setProgramme((current) =>
+      current.map((row) =>
+        row.week === week
+          ? { ...row, kgPerBird: value }
+          : row
+      )
+    );
+    setCalculated(false);
+  }
+
+  function resetCalculator() {
+    setCalculatorFlockId("");
+    setNumberOfWeeks("");
+    setProgramme(PROGRAMME_WEEKS);
+    setUseCost(false);
+    setFeedPricePerKg("");
+    setBagSizeKg("");
+    setBagPrice("");
+    setCalculated(false);
+  }
+
+  function calculateFeed() {
+    if (!hasCompleteProgramme) {
+      setCalculated(false);
+      return;
+    }
+
+    setCalculated(true);
+  }
+
+  function answerFeedQuestion() {
+    const question = askQuestion.trim().toLowerCase();
+
+    if (!question) {
+      setAskAnswer(
+        "Enter a question about the actual feed data shown for this farm."
+      );
+      return;
+    }
+
+    const selectedPerformance =
+      flockId && performance.length === 1
+        ? performance[0]
+        : undefined;
+
+    if (
+      question.includes("average") &&
+      (question.includes("daily") || question.includes("day"))
+    ) {
+      setAskAnswer(
+        `For the selected analysis period, PoultryOps recorded an average daily feed consumption of ${formatNumber(averageDailyFeedKg)} kg.`
+      );
+      return;
+    }
+
+    if (
+      question.includes("how many") &&
+      (question.includes("flock") || question.includes("flocks"))
+    ) {
+      setAskAnswer(
+        `There are ${formatNumber(flockCount, 0)} active flock${flockCount === 1 ? "" : "s"} in the current Feed Intelligence result.`
+      );
+      return;
+    }
+
+    if (
+      question.includes("how many") &&
+      (question.includes("bird") || question.includes("birds"))
+    ) {
+      if (selectedPerformance) {
+        setAskAnswer(
+          `The selected flock has ${formatNumber(selectedPerformance.startingBirds, 0)} starting birds in the current Feed Intelligence result.`
+        );
+      } else {
+        setAskAnswer(
+          "Select one flock in Consumption Analytics if you want a flock-specific bird count."
+        );
+      }
+      return;
+    }
+
+    if (
+      question.includes("feed") &&
+      (question.includes("consume") ||
+        question.includes("used") ||
+        question.includes("consumption") ||
+        question.includes("how much"))
+    ) {
+      setAskAnswer(
+        `For the selected analysis period, PoultryOps recorded ${formatNumber(totalFeedConsumedKg)} kg of actual feed consumption.`
+      );
+      return;
+    }
+
+    setAskAnswer(
+      "I can currently answer questions from the actual Feed Intelligence result: feed consumed, average daily consumption, flock count and a selected flock's starting birds. I will not invent an answer where the required farm data is not available."
+    );
+  }
+
+  function setPeriod(days: number) {
+    const end = new Date();
+    const start = new Date();
+
+    start.setDate(
+      end.getDate() - (days - 1)
+    );
+
+    setFromDate(formatDateInput(start));
+    setToDate(formatDateInput(end));
+  }
+
+  const currency = farm?.currency || "NGN";
+
+  const panelClass =
+    "relative overflow-hidden rounded-xl border border-blue-100 bg-white shadow-[4px_5px_0_rgba(37,99,235,0.09),0_8px_22px_rgba(15,23,42,0.07)] before:absolute before:inset-x-0 before:top-0 before:h-[3px] before:bg-blue-500/85";
+
+  if (authLoading || farmLoading) {
+    return (
+      <AppShell email={user?.email}>
+        <div className="flex min-h-[60vh] items-center justify-center">
+          <div className="rounded-3xl border border-slate-200 bg-white px-8 py-10 text-center shadow-sm">
+            <RefreshCw
+              size={28}
+              className="mx-auto animate-spin text-blue-600"
+            />
+            <p className="mt-4 text-sm font-medium text-slate-600">
+              Loading Feed Intelligence...
+            </p>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (!farmId) {
+    return (
+      <AppShell email={user?.email}>
+        <div className="flex min-h-[60vh] items-center justify-center">
+          <div className={`${panelClass} max-w-md p-10 text-center`}>
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+              <Brain size={28} />
+            </div>
+
+            <h2 className="mt-5 text-xl font-bold text-slate-900">
+              Feed Intelligence
+            </h2>
+
+            <p className="mt-2 text-sm leading-6 text-slate-500">
+              Your farm profile is not available yet.
+            </p>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  return (
+    <AppShell email={user?.email}>
+      <main className="min-h-full bg-slate-50">
+        <div className="mx-auto max-w-[1500px] space-y-5">
+          {/* Page header */}
+          <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex items-start gap-4">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-blue-100 bg-white text-blue-600 shadow-[2px_3px_0_rgba(37,99,235,0.08)]">
+                <Brain size={27} strokeWidth={2} />
+              </div>
+
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-blue-600">
+                  PoultryOps Intelligence
+                </p>
+
+                <h1 className="mt-1 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
+                  Feed Intelligence
+                </h1>
+
+                <p className="mt-1 max-w-2xl text-sm text-slate-500 sm:text-[15px]">
+                  Calculate. Plan. Understand your feed use.
+                  Make better decisions for a more profitable farm.
+                </p>
+              </div>
+            </div>
+
+            <div className="relative flex items-center gap-3 overflow-hidden rounded-xl border border-blue-100 bg-white px-4 py-3 shadow-[4px_5px_0_rgba(37,99,235,0.09),0_8px_22px_rgba(15,23,42,0.07)]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-500">
+                <Sparkles size={20} />
+              </div>
+
+              <div>
+                <p className="text-sm font-bold text-slate-900">
+                  Turn feed data into decisions
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Calculate requirements, compare usage and plan ahead.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Workspace navigation */}
+          <div className="overflow-x-auto rounded-xl border border-blue-100 bg-white p-1.5 shadow-[4px_5px_0_rgba(37,99,235,0.09),0_8px_22px_rgba(15,23,42,0.07)]">
+            <div className="flex min-w-max items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab("calculator")}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  activeTab === "calculator"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-blue-700"
+                }`}
+              >
+                <Calculator size={16} />
+                Feed Calculator
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("analytics")}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  activeTab === "analytics"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-blue-700"
+                }`}
+              >
+                <BarChart3 size={16} />
+                Consumption Analytics
+              </button>
+
+              <div className="ml-auto hidden items-center gap-1 px-3 text-xs font-medium text-slate-400 lg:flex">
+                <Clock3 size={14} />
+                Current farm data
+              </div>
+            </div>
+          </div>
+
+          {activeTab === "calculator" ? (
+            <>
+              {/* Calculator */}
+              <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.03fr)_minmax(420px,0.97fr)]">
+                {/* Input card */}
+                <section className={`${panelClass} overflow-hidden`}>
+                  <div className="border-b border-slate-100 p-5 sm:p-6">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                          <Calculator size={21} />
+                        </div>
+
+                        <div>
+                          <h2 className="text-lg font-bold text-slate-950">
+                            Feed Requirement Calculator
+                          </h2>
+                          <p className="mt-1 text-sm text-slate-500">
+                            Estimate feed required for a flock over a selected period.
+                          </p>
+                        </div>
+                      </div>
+
+                      <span className="hidden rounded-full border border-emerald-100 bg-emerald-50 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700 sm:inline-flex">
+                        Transparent calculation
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-6 p-5 sm:p-6">
+                    {/* Farm-specific flock inputs */}
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">
+                          Farm Flock
+                        </span>
+                        <div className="relative">
+                          <select
+                            value={calculatorFlockId}
+                            onChange={(e) => {
+                              setCalculatorFlockId(e.target.value);
+                              setCalculated(false);
+                            }}
+                            disabled={loadingFlocks}
+                            className="w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 py-3 pr-9 text-sm font-semibold text-slate-800 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                          >
+                            <option value="">Select a flock</option>
+                            {flocks.map((flock) => (
+                              <option key={flock.id} value={flock.id}>
+                                {flock.flock_name}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            size={16}
+                            className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                          />
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Select a flock from your farm records.
+                        </p>
+                      </label>
+
+                      <div>
+                        <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">
+                          Current Birds
+                        </span>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm font-bold text-slate-800">
+                          {calculatorFlock
+                            ? formatNumber(calculatorBirds, 0)
+                            : "—"}
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Taken from the selected flock record.
+                        </p>
+                      </div>
+
+                      <label className="block sm:col-span-2">
+                        <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">
+                          Number of Weeks to Plan
+                        </span>
+                        <input
+                          type="number"
+                          min="1"
+                          max="12"
+                          placeholder="e.g. 6"
+                          value={numberOfWeeks}
+                          onChange={(e) => {
+                            setNumberOfWeeks(e.target.value);
+                            setCalculated(false);
+                          }}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-semibold text-slate-800 outline-none transition placeholder:text-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                        />
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Enter the planning horizon. PoultryOps will not assume a number of weeks.
+                        </p>
+                      </label>
+                    </div>
+
+                    {/* Programme */}
+                    <div>
+                      <div className="mb-3 flex items-end justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">
+                            Feed Programme
+                            <span className="ml-1 font-medium text-slate-400">
+                              (kg per bird per week)
+                            </span>
+                          </h3>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Enter the validated feed programme used by this farm. PoultryOps does not supply default feeding values.
+                          </p>
+                        </div>
+
+                        <Wheat size={18} className="text-blue-500" />
+                      </div>
+
+                      <div className="overflow-hidden rounded-2xl border border-slate-200">
+                        <div className="grid grid-cols-[1fr_1.4fr] bg-slate-50 px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                          <span>Week</span>
+                          <span>Feed per bird (kg)</span>
+                        </div>
+
+                        <div className="divide-y divide-slate-100">
+                          {programme
+                            .slice(0, calculatorWeekCount)
+                            .map((row) => (
+                              <div
+                                key={row.week}
+                                className="grid grid-cols-[1fr_1.4fr] items-center px-4 py-2.5"
+                              >
+                                <span className="text-sm font-semibold text-slate-700">
+                                  Week {row.week}
+                                </span>
+
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  placeholder="e.g. 0.50"
+                                  value={row.kgPerBird}
+                                  onChange={(e) =>
+                                    updateProgramme(
+                                      row.week,
+                                      e.target.value
+                                    )
+                                  }
+                                  className="max-w-[180px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 outline-none placeholder:text-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                                />
+                              </div>
+                            ))}
+                        </div>
+
+                        {calculatorWeekCount === 0 && (
+                          <div className="border-t border-slate-100 px-4 py-5 text-sm text-slate-500">
+                            Enter the number of weeks above to add the farm's weekly feed programme.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Cost */}
+                    <div className="border-t border-slate-100 pt-5">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">
+                            Optional Cost Calculation
+                          </h3>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Enter the actual feed pricing you want to use for this farm calculation.
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          aria-label="Toggle cost calculation"
+                          onClick={() => setUseCost((value) => !value)}
+                          className={`relative h-6 w-11 rounded-full transition ${
+                            useCost
+                              ? "bg-blue-600"
+                              : "bg-slate-300"
+                          }`}
+                        >
+                          <span
+                            className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition ${
+                              useCost ? "left-6" : "left-1"
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      {useCost && (
+                        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                          <label>
+                            <span className="mb-2 block text-xs font-semibold text-slate-500">
+                              Actual Feed Price / kg
+                            </span>
+                            <div className="flex overflow-hidden rounded-xl border border-slate-200">
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="e.g. 650"
+                                value={feedPricePerKg}
+                                onChange={(e) =>
+                                  setFeedPricePerKg(e.target.value)
+                                }
+                                className="min-w-0 flex-1 px-3 py-2.5 text-sm font-semibold outline-none"
+                              />
+                              <span className="flex items-center bg-slate-50 px-3 text-xs font-semibold text-slate-500">
+                                / kg
+                              </span>
+                            </div>
+                          </label>
+
+                          <label>
+                            <span className="mb-2 block text-xs font-semibold text-slate-500">
+                              Actual Bag Size
+                            </span>
+                            <div className="flex overflow-hidden rounded-xl border border-slate-200">
+                              <input
+                                type="number"
+                                min="1"
+                                placeholder="e.g. 25"
+                                value={bagSizeKg}
+                                onChange={(e) =>
+                                  setBagSizeKg(e.target.value)
+                                }
+                                className="min-w-0 flex-1 px-3 py-2.5 text-sm font-semibold outline-none"
+                              />
+                              <span className="flex items-center bg-slate-50 px-3 text-xs font-semibold text-slate-500">
+                                kg
+                              </span>
+                            </div>
+                          </label>
+
+                          <label>
+                            <span className="mb-2 block text-xs font-semibold text-slate-500">
+                              Actual Bag Price
+                            </span>
+                            <div className="flex overflow-hidden rounded-xl border border-slate-200">
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="e.g. 16000"
+                                value={bagPrice}
+                                onChange={(e) =>
+                                  setBagPrice(e.target.value)
+                                }
+                                className="min-w-0 flex-1 px-3 py-2.5 text-sm font-semibold outline-none"
+                              />
+                              <span className="flex items-center bg-slate-50 px-3 text-xs font-semibold text-slate-500">
+                                / bag
+                              </span>
+                            </div>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-3 sm:flex-row">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProgramme(PROGRAMME_WEEKS);
+                          setCalculated(false);
+                        }}
+                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <RefreshCw size={16} />
+                        Reset Programme
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={calculateFeed}
+                        className="inline-flex flex-[1.4] items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700"
+                      >
+                        <Calculator size={17} />
+                        Calculate Feed
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Results card */}
+                <section className={`${panelClass} overflow-hidden`}>
+                  <div className="flex items-center justify-between gap-4 border-b border-slate-100 p-5 sm:p-6">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                        <BarChart3 size={21} />
+                      </div>
+                      <div>
+                        <h2 className="text-lg font-bold text-slate-950">
+                          Calculation Results
+                        </h2>
+                        <p className="mt-1 text-sm text-slate-500">
+                          Calculated only from the selected flock and programme values you provide.
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                        calculated
+                          ? "border border-emerald-100 bg-emerald-50 text-emerald-700"
+                          : "border border-amber-100 bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      {calculated
+                        ? "Calculation complete"
+                        : "Changes not calculated"}
+                    </span>
+                  </div>
+
+                  <div className="space-y-4 p-5 sm:p-6">
+                    {!calculated ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-7 text-center">
+                        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-blue-600 shadow-sm">
+                          <Calculator size={22} />
+                        </div>
+                        <h3 className="mt-4 font-bold text-slate-900">
+                          Ready for your farm figures
+                        </h3>
+                        <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">
+                          Select a flock, enter the planning period and enter the farm's validated weekly feed programme. Nothing is assumed by PoultryOps.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-600 via-blue-700 to-slate-900 p-5 text-white shadow-sm">
+                          <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-100">
+                            Farm-specific feed requirement
+                          </p>
+                          <p className="mt-2 text-4xl font-bold tracking-tight sm:text-5xl">
+                            {formatNumber(calculationResult.totalFeed)} kg
+                          </p>
+                          <p className="mt-1 text-sm text-blue-100">
+                            {calculatorFlock?.flock_name || "Selected flock"} · {formatNumber(calculatorBirds, 0)} birds · {calculatorWeekCount} weeks
+                          </p>
+
+                          <div className="mt-5 grid grid-cols-2 gap-3">
+                            <div className="rounded-2xl bg-white/10 p-4">
+                              <p className="text-xs text-blue-100">Feed / bird</p>
+                              <p className="mt-1 text-xl font-bold">
+                                {formatNumber(calculationResult.perBird)} kg
+                              </p>
+                            </div>
+                            <div className="rounded-2xl bg-white/10 p-4">
+                              <p className="text-xs text-blue-100">Average / week</p>
+                              <p className="mt-1 text-xl font-bold">
+                                {formatNumber(calculationResult.averagePerWeek)} kg
+                              </p>
+                            </div>
+                            <div className="rounded-2xl bg-white/10 p-4">
+                              <p className="text-xs text-blue-100">Bags required</p>
+                              <p className="mt-1 text-xl font-bold">
+                                {calculationResult.bags > 0
+                                  ? formatNumber(calculationResult.bags, 0)
+                                  : "—"}
+                              </p>
+                              <p className="mt-0.5 text-xs text-blue-100">
+                                {bagSizeKg ? `${formatNumber(Number(bagSizeKg))} kg bags` : "Bag size not entered"}
+                              </p>
+                            </div>
+                            <div className="rounded-2xl bg-white/10 p-4">
+                              <p className="text-xs text-blue-100">Estimated cost</p>
+                              <p className="mt-1 text-xl font-bold">
+                                {useCost && calculationResult.costByKg > 0
+                                  ? formatCurrency(calculationResult.costByKg, currency)
+                                  : "—"}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-3 flex items-center justify-between">
+                            <div>
+                              <h3 className="text-sm font-bold text-slate-900">
+                                Calculation Breakdown
+                              </h3>
+                              <p className="mt-1 text-xs text-slate-500">
+                                Every result is calculated from the values entered for this farm.
+                              </p>
+                            </div>
+                            <span className="text-xs font-bold text-blue-600">
+                              {calculatorFlock?.flock_name || "Selected flock"}
+                            </span>
+                          </div>
+
+                          <div className="overflow-hidden rounded-2xl border border-slate-200">
+                            <div className="grid grid-cols-[0.7fr_1.35fr_0.9fr] bg-slate-50 px-3 py-2.5 text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:px-4">
+                              <span>Week</span>
+                              <span>Calculation</span>
+                              <span className="text-right">Feed Required</span>
+                            </div>
+
+                            <div className="divide-y divide-slate-100">
+                              {calculationRows.map((row) => (
+                                <div
+                                  key={row.week}
+                                  className="grid grid-cols-[0.7fr_1.35fr_0.9fr] items-center px-3 py-2.5 text-xs sm:px-4 sm:text-sm"
+                                >
+                                  <span className="font-semibold text-slate-700">
+                                    Week {row.week}
+                                  </span>
+                                  <span className="text-slate-600">
+                                    {formatNumber(calculatorBirds, 0)} × {formatNumber(row.kgPerBird)} kg
+                                  </span>
+                                  <span className="text-right font-bold text-slate-900">
+                                    {formatNumber(row.feedRequired)} kg
+                                  </span>
+                                </div>
+                              ))}
+
+                              <div className="grid grid-cols-[0.7fr_1.35fr_0.9fr] items-center bg-blue-50 px-3 py-3 sm:px-4">
+                                <span className="font-bold text-blue-900">Total</span>
+                                <span />
+                                <span className="text-right font-bold text-blue-700">
+                                  {formatNumber(calculationResult.totalFeed)} kg
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    <div className="flex items-start gap-3 rounded-2xl border border-amber-100 bg-amber-50 px-4 py-3">
+                      <Wheat
+                        size={17}
+                        className="mt-0.5 shrink-0 text-amber-600"
+                      />
+                      <p className="text-xs leading-5 text-amber-800">
+                        <span className="font-bold">Data rule:</span> PoultryOps does not assume a universal feed programme. Enter the programme actually used or approved for this farm before calculating a requirement.
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              </div>
+
+              {/* Farm intelligence snapshot */}
+              <section className={`${panelClass} p-5 sm:p-6`}>
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-600">
+                      Existing PoultryOps Data
+                    </p>
+                    <h2 className="mt-1 text-lg font-bold text-slate-950">
+                      Actual Feed Consumption
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      Compare your calculated requirement with real consumption
+                      recorded in PoultryOps.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("analytics");
+                    }}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 py-2.5 text-sm font-bold text-blue-700 transition hover:bg-blue-100"
+                  >
+                    <BarChart3 size={16} />
+                    Open Consumption Analytics
+                  </button>
+                </div>
+              </section>
+
+              {/* Future intelligence cards — deliberately non-functional */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className={`${panelClass} p-5 md:col-span-3`}>
+                  <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                        <Sparkles size={19} />
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-blue-600">
+                          Ask Feed Intelligence
+                        </p>
+<h3 className="mt-1 text-lg font-bold text-slate-900">
+                          Ask about the actual feed data
+                        </h3>
+                        <p className="mt-1 max-w-2xl text-sm leading-5 text-slate-500">
+                          Start with questions PoultryOps can answer directly from the current Feed Intelligence result. It will not invent figures when the required farm data is unavailable.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="w-full lg:max-w-2xl">
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="text"
+                          value={askQuestion}
+                          onChange={(e) => setAskQuestion(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              answerFeedQuestion();
+                            }
+                          }}
+                          placeholder="e.g. How much feed did we consume?"
+                          className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                        />
+                        <button
+                          type="button"
+                          onClick={answerFeedQuestion}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700"
+                        >
+                          <Sparkles size={16} />
+                          Ask
+                        </button>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {[
+                          "How much feed did we consume?",
+                          "What was our average daily feed?",
+                          "How many active flocks do we have?",
+                        ].map((question) => (
+                          <button
+                            key={question}
+                            type="button"
+                            onClick={() => {
+                              setAskQuestion(question);
+                              setAskAnswer(null);
+                            }}
+                            className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            {question}
+                          </button>
+                        ))}
+                      </div>
+
+                      {askAnswer && (
+                        <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">
+                          <span className="font-bold">PoultryOps:</span>{" "}
+                          {askAnswer}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className={`${panelClass} p-5`}>
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                    <Package size={19} />
+                  </div>
+                  <h3 className="mt-4 font-bold text-slate-900">
+                    Stock vs Requirement
+                  </h3>
+                  <p className="mt-1 text-sm leading-5 text-slate-500">
+                    Compare projected feed needs against current farm stock
+                    and identify shortages before they happen.
+                  </p>
+                  <span className="mt-4 inline-flex rounded-full bg-slate-100 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                    Next planning layer
+                  </span>
+                </div>
+
+                <div className={`${panelClass} p-5`}>
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                    <Save size={19} />
+                  </div>
+                  <h3 className="mt-4 font-bold text-slate-900">
+                    Saved Feed Programmes
+                  </h3>
+                  <p className="mt-1 text-sm leading-5 text-slate-500">
+                    Save proven feeding programmes so calculations can be
+                    repeated without re-entering assumptions.
+                  </p>
+                  <span className="mt-4 inline-flex rounded-full bg-slate-100 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                    Next planning layer
+                  </span>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Existing actual-consumption analytics, redesigned */}
+              <section className={`${panelClass} p-5 sm:p-6`}>
+                <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+                  <div>
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                        <BarChart3 size={21} />
+                      </div>
+                      <div>
+                        <h2 className="text-lg font-bold text-slate-950">
+                          Consumption Analytics
+                        </h2>
+                        <p className="mt-1 text-sm text-slate-500">
+                          Actual feed consumption recorded by your farm.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPeriod(7)}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      7 Days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPeriod(30)}
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      30 Days
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => refresh()}
+                      disabled={loading}
+                      className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={loading ? "animate-spin" : ""}
+                      />
+                      Refresh
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-4">
+                  <label className="md:col-span-1">
+                    <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">
+                      Flock
+                    </span>
+                    <div className="relative">
+                      <select
+                        value={flockId}
+                        onChange={(e) =>
+                          setFlockId(e.target.value)
+                        }
+                        disabled={loadingFlocks}
+                        className="w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 py-3 pr-9 text-sm font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                      >
+                        <option value="">All Flocks</option>
+                        {flocks.map((flock) => (
+                          <option
+                            key={flock.id}
+                            value={flock.id}
+                          >
+                            {flock.flock_name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={16}
+                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                      />
+                    </div>
+                  </label>
+
+                  <label>
+                    <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">
+                      From
+                    </span>
+                    <div className="relative">
+                      <CalendarDays
+                        size={16}
+                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                      />
+                      <input
+                        type="date"
+                        value={fromDate}
+                        max={toDate}
+                        onChange={(e) =>
+                          setFromDate(e.target.value)
+                        }
+                        className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                      />
+                    </div>
+                  </label>
+
+                  <label>
+                    <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">
+                      To
+                    </span>
+                    <div className="relative">
+                      <CalendarDays
+                        size={16}
+                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                      />
+                      <input
+                        type="date"
+                        value={toDate}
+                        min={fromDate}
+                        max={getToday()}
+                        onChange={(e) =>
+                          setToDate(e.target.value)
+                        }
+                        className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-9 pr-3 text-sm font-semibold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                      />
+                    </div>
+                  </label>
+
+                  <div>
+                    <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">
+                      Quick Period
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPeriod(7)}
+                        className="flex-1 rounded-xl border border-slate-200 bg-white px-2 py-3 text-xs font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        7 Days
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPeriod(30)}
+                        className="flex-1 rounded-xl border border-slate-200 bg-white px-2 py-3 text-xs font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                      >
+                        30 Days
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {error && (
+                <div className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm font-medium text-red-700">
+                  {error}
+                </div>
+              )}
+
+              <FeedIntelligenceKpis
+                totalFeedConsumedKg={totalFeedConsumedKg}
+                averageDailyFeedKg={averageDailyFeedKg}
+                currentFlockCount={flockCount}
+                selectedFlockBirds={
+                  selectedFlock?.startingBirds
+                }
+              />
+
+              <div className="relative overflow-hidden rounded-xl border border-blue-100 bg-blue-50 px-5 py-4 shadow-sm">
+                <p className="text-sm leading-6 text-blue-900">
+                  <span className="font-bold">
+                    Current actual-consumption layer:
+                  </span>{" "}
+                  These figures are based on feed consumption records entered
+                  into PoultryOps. The calculator above is a planning tool that
+                  uses the selected flock and farm-specific programme values you
+                  provide. Future intelligence layers will compare expected
+                  requirements with actual consumption automatically.
+                </p>
+              </div>
+
+              <FlockFeedPerformance flocks={performance} />
+            </>
+          )}
+        </div>
+      </main>
+    </AppShell>
+  );
+}
+
+
+========== lib/feed-intelligence/index.ts ==========
+
+import { supabase } from "@/lib/supabase";
+
+export type FeedIntelligencePeriod = {
+  from: string;
+  to: string;
+};
+
+export type FlockFeedPerformance = {
+  flockId: string;
+  flockName: string;
+  startingBirds: number;
+  feedConsumedKg: number;
+  averageDailyFeedKg: number;
+  feedPerStartingBirdKg: number;
+  daysInPeriod: number;
+};
+
+export type FeedIntelligenceResult = {
+  totalFeedConsumedKg: number;
+  averageDailyFeedKg: number;
+  flockCount: number;
+  flocks: FlockFeedPerformance[];
+};
+
+/*
+ * Calculate the number of calendar days in
+ * the selected reporting period.
+ */
+function getDaysInPeriod(
+  from: string,
+  to: string
+) {
+  const start = new Date(
+    `${from}T00:00:00`
+  );
+
+  const end = new Date(
+    `${to}T00:00:00`
+  );
+
+  const difference =
+    end.getTime() -
+    start.getTime();
+
+  return Math.max(
+    1,
+    Math.floor(
+      difference /
+        (1000 * 60 * 60 * 24)
+    ) + 1
+  );
+}
+
+/*
+ * Get actual feed consumption intelligence
+ * for a farm.
+ *
+ * V1 deliberately uses actual recorded feed
+ * consumption only.
+ *
+ * No expected-consumption assumptions are made
+ * here. Those will be introduced in the next
+ * intelligence layer.
+ */
+export async function getFeedIntelligence(
+  farmId: string,
+  period: FeedIntelligencePeriod,
+  flockId?: string
+): Promise<FeedIntelligenceResult> {
+  const daysInPeriod =
+    getDaysInPeriod(
+      period.from,
+      period.to
+    );
+
+  /*
+   * Get flocks belonging to this farm.
+   *
+   * Archived flocks are excluded because this
+   * page is intended for operational analysis.
+   */
+  let flockQuery =
+    supabase
+      .from("flocks")
+      .select(
+        "id, flock_name, quantity"
+      )
+      .eq(
+        "farm_id",
+        farmId
+      )
+      .is(
+        "archived_at",
+        null
+      );
+
+  if (flockId) {
+    flockQuery =
+      flockQuery.eq(
+        "id",
+        flockId
+      );
+  }
+
+  const {
+    data: flocks,
+    error: flockError,
+  } = await flockQuery.order(
+    "flock_name"
+  );
+
+  if (flockError) {
+    throw flockError;
+  }
+
+  if (!flocks?.length) {
+    return {
+      totalFeedConsumedKg: 0,
+      averageDailyFeedKg: 0,
+      flockCount: 0,
+      flocks: [],
+    };
+  }
+
+  const flockIds =
+    flocks.map(
+      (flock) =>
+        flock.id
+    );
+
+  /*
+   * Get actual feed records for the selected
+   * reporting period and selected flocks.
+   */
+  const {
+    data: feedRecords,
+    error: feedError,
+  } =
+    await supabase
+      .from("feed_records")
+      .select(
+        "flock_id, quantity_kg, feed_date"
+      )
+      .eq(
+        "farm_id",
+        farmId
+      )
+      .in(
+        "flock_id",
+        flockIds
+      )
+      .gte(
+        "feed_date",
+        period.from
+      )
+      .lte(
+        "feed_date",
+        period.to
+      );
+
+  if (feedError) {
+    throw feedError;
+  }
+
+  /*
+   * Group actual feed consumption by flock.
+   */
+  const consumptionByFlock =
+    new Map<
+      string,
+      number
+    >();
+
+  for (const record of
+    feedRecords || []) {
+    const current =
+      consumptionByFlock.get(
+        record.flock_id
+      ) || 0;
+
+    consumptionByFlock.set(
+      record.flock_id,
+      current +
+        Number(
+          record.quantity_kg || 0
+        )
+    );
+  }
+
+  const performance =
+    flocks.map(
+      (flock) => {
+        const feedConsumedKg =
+          consumptionByFlock.get(
+            flock.id
+          ) || 0;
+
+        const startingBirds =
+          Number(
+            flock.quantity || 0
+          );
+
+        return {
+          flockId:
+            flock.id,
+
+          flockName:
+            flock.flock_name ||
+            "Unnamed Flock",
+
+          startingBirds,
+
+          feedConsumedKg,
+
+          averageDailyFeedKg:
+            feedConsumedKg /
+            daysInPeriod,
+
+          /*
+           * V1 uses starting flock quantity.
+           *
+           * We will replace/expand this with a
+           * period-aware bird population calculation
+           * when we introduce the historical population
+           * intelligence layer.
+           */
+          feedPerStartingBirdKg:
+            startingBirds > 0
+              ? feedConsumedKg /
+                startingBirds
+              : 0,
+
+          daysInPeriod,
+        };
+      }
+    );
+
+  const totalFeedConsumedKg =
+    performance.reduce(
+      (sum, flock) =>
+        sum +
+        flock.feedConsumedKg,
+      0
+    );
+
+  return {
+    totalFeedConsumedKg,
+
+    averageDailyFeedKg:
+      totalFeedConsumedKg /
+      daysInPeriod,
+
+    flockCount:
+      performance.length,
+
+    flocks: performance,
+  };
+}
+
+
+========== components/feed-intelligence/feed-intelligence-kpis.tsx ==========
+
+"use client";
+
+type Props = {
+  totalFeedConsumedKg: number;
+  averageDailyFeedKg: number;
+  currentFlockCount: number;
+  selectedFlockBirds?: number;
+};
+
+function formatNumber(value: number) {
+  return value.toLocaleString(undefined, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+const accents = {
+  slate: {
+    dot: "bg-slate-400",
+    ring: "ring-slate-100",
+  },
+  blue: {
+    dot: "bg-blue-600",
+    ring: "ring-blue-100",
+  },
+  amber: {
+    dot: "bg-amber-500",
+    ring: "ring-amber-100",
+  },
+  green: {
+    dot: "bg-emerald-500",
+    ring: "ring-emerald-100",
+  },
+};
+
+type Accent = keyof typeof accents;
+
+type KpiCardProps = {
+  label: string;
+  value: string;
+  detail: string;
+  accent: Accent;
+};
+
+function KpiCard({
+  label,
+  value,
+  detail,
+  accent,
+}: KpiCardProps) {
+  const currentAccent = accents[accent];
+
+  return (
+    <div
+      className="
+        relative overflow-hidden rounded-xl border border-blue-100
+        bg-white p-5
+        shadow-[4px_5px_0_rgba(37,99,235,0.09),0_8px_22px_rgba(15,23,42,0.07)]
+        transition-all duration-200
+        hover:-translate-y-0.5
+        hover:border-blue-200
+        hover:shadow-[5px_7px_0_rgba(37,99,235,0.13),0_12px_28px_rgba(15,23,42,0.10)]
+      "
+    >
+      <div className="absolute inset-x-0 top-0 h-[3px] bg-blue-500/85" />
+
+      <div className="flex items-start justify-between gap-3 pt-1">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-slate-500">
+            {label}
+          </div>
+
+          <div className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
+            {value}
+          </div>
+
+          <div className="mt-1 text-xs text-slate-400">
+            {detail}
+          </div>
+        </div>
+
+        <div
+          className={`mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full ring-4 ${currentAccent.dot} ${currentAccent.ring}`}
+        />
+      </div>
+    </div>
+  );
+}
+
+export default function FeedIntelligenceKpis({
+  totalFeedConsumedKg,
+  averageDailyFeedKg,
+  currentFlockCount,
+  selectedFlockBirds,
+}: Props) {
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <KpiCard
+        label="Feed Consumed"
+        value={`${formatNumber(totalFeedConsumedKg)} kg`}
+        detail="Actual feed recorded"
+        accent="blue"
+      />
+
+      <KpiCard
+        label="Average Daily"
+        value={`${formatNumber(averageDailyFeedKg)} kg`}
+        detail="Average consumption"
+        accent="amber"
+      />
+
+      <KpiCard
+        label="Flocks Analysed"
+        value={formatNumber(currentFlockCount)}
+        detail="Active flocks"
+        accent="green"
+      />
+
+      <KpiCard
+        label="Selected Flock Birds"
+        value={
+          selectedFlockBirds !== undefined
+            ? formatNumber(selectedFlockBirds)
+            : "—"
+        }
+        detail="Starting flock quantity"
+        accent="slate"
+      />
+    </div>
+  );
+}
+
+
+========== components/feed-intelligence/flock-feed-performance.tsx ==========
+
+"use client";
+
+import {
+  BarChart3,
+  Bird,
+} from "lucide-react";
+
+type FlockPerformance = {
+  flockId: string;
+  flockName: string;
+  startingBirds: number;
+  feedConsumedKg: number;
+  averageDailyFeedKg: number;
+  feedPerStartingBirdKg: number;
+};
+
+type Props = {
+  flocks: FlockPerformance[];
+};
+
+function formatNumber(
+  value: number
+) {
+  return value.toLocaleString(
+    undefined,
+    {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }
+  );
+}
+
+export default function FlockFeedPerformance({
+  flocks,
+}: Props) {
+  return (
+    <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="mb-6">
+        <div className="flex items-center gap-3">
+          <div className="rounded-xl bg-blue-50 p-2">
+            <BarChart3
+              size={20}
+              className="text-blue-600"
+            />
+          </div>
+
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900">
+              Flock Feed Performance
+            </h2>
+
+            <p className="mt-1 text-slate-500">
+              Actual feed consumption for the selected period.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {flocks.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center">
+          <Bird
+            size={36}
+            className="mx-auto text-slate-400"
+          />
+
+          <p className="mt-4 text-sm text-slate-500">
+            No feed consumption has been recorded for the selected period.
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px]">
+            <thead>
+              <tr className="border-b border-slate-200 text-left">
+                <th className="pb-3 pr-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Flock
+                </th>
+
+                <th className="pb-3 px-4 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">
+                  Birds
+                </th>
+
+                <th className="pb-3 px-4 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">
+                  Feed Consumed
+                </th>
+
+                <th className="pb-3 px-4 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">
+                  Avg / Day
+                </th>
+
+                <th className="pb-3 pl-4 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">
+                  KG / Starting Bird
+                </th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {flocks.map(
+                (flock) => (
+                  <tr
+                    key={
+                      flock.flockId
+                    }
+                    className="border-b border-slate-100 last:border-0"
+                  >
+                    <td className="py-4 pr-4">
+                      <p className="font-semibold text-slate-900">
+                        {
+                          flock.flockName
+                        }
+                      </p>
+                    </td>
+
+                    <td className="py-4 px-4 text-right font-medium text-slate-700">
+                      {formatNumber(
+                        flock.startingBirds
+                      )}
+                    </td>
+
+                    <td className="py-4 px-4 text-right font-semibold text-slate-900">
+                      {formatNumber(
+                        flock.feedConsumedKg
+                      )}{" "}
+                      kg
+                    </td>
+
+                    <td className="py-4 px-4 text-right font-medium text-slate-700">
+                      {formatNumber(
+                        flock.averageDailyFeedKg
+                      )}{" "}
+                      kg
+                    </td>
+
+                    <td className="py-4 pl-4 text-right font-semibold text-blue-600">
+                      {formatNumber(
+                        flock.feedPerStartingBirdKg
+                      )}{" "}
+                      kg
+                    </td>
+                  </tr>
+                )
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+========== components/feed-inventory/add-feed-stock-form.tsx ==========
+
+
+"use client";
+
+import {
+  useMemo,
+  useState,
+} from "react";
+
+import {
+  createFeedStock,
+} from "@/lib/feedInventory";
+
+import {
+  FEED_TYPES,
+} from "@/lib/feed-types";
+
+import SaveButton from "@/components/ui/save-button";
+
+import {
+  Calculator,
+  User,
+} from "lucide-react";
+
+type Props = {
+  farmId?: string;
+  user?: any;
+  onSaved?: () =>
+    Promise<void> | void;
+};
+
+const DEFAULT_BAG_WEIGHT =
+  25;
+
+export default function AddFeedStockForm({
+  farmId,
+  user,
+  onSaved,
+}: Props) {
+  const [
+    recordDate,
+    setRecordDate,
+  ] =
+    useState(
+      new Date()
+        .toISOString()
+        .split("T")[0]
+    );
+
+  const [
+    feedType,
+    setFeedType,
+  ] =
+    useState(
+      "Starter"
+    );
+
+  const [
+    quantityBags,
+    setQuantityBags,
+  ] =
+    useState("");
+
+  const [
+    bagWeightKg,
+    setBagWeightKg,
+  ] =
+    useState(
+      String(
+        DEFAULT_BAG_WEIGHT
+      )
+    );
+
+  const [
+    bagPrice,
+    setBagPrice,
+  ] =
+    useState("");
+
+  const [
+    supplier,
+    setSupplier,
+  ] =
+    useState("");
+
+  const [
+    loading,
+    setLoading,
+  ] =
+    useState(false);
+
+  const [
+    success,
+    setSuccess,
+  ] =
+    useState(false);
+
+  const calculatedValues =
+    useMemo(() => {
+      const bags =
+        Number(
+          quantityBags
+        ) || 0;
+
+      const weight =
+        Number(
+          bagWeightKg
+        ) || 0;
+
+      const price =
+        Number(
+          bagPrice
+        ) || 0;
+
+      return {
+        quantityKg:
+          bags * weight,
+
+        totalPrice:
+          bags * price,
+      };
+    }, [
+      quantityBags,
+      bagWeightKg,
+      bagPrice,
+    ]);
+
+  async function handleSave() {
+    const bags =
+      Number(
+        quantityBags
+      );
+
+    const weight =
+      Number(
+        bagWeightKg
+      );
+
+    const price =
+      Number(
+        bagPrice
+      );
+
+    if (
+      !farmId ||
+      !user?.id
+    ) {
+      return;
+    }
+
+    if (
+      !feedType ||
+      bags <= 0 ||
+      weight <= 0 ||
+      price < 0
+    ) {
+      return;
+    }
+
+    try {
+      setLoading(
+        true
+      );
+
+      await createFeedStock({
+        farm_id:
+          farmId,
+
+        purchase_date:
+          recordDate,
+
+        feed_type:
+          feedType,
+
+        quantity_bags:
+          bags,
+
+        bag_weight_kg:
+          weight,
+
+        bag_price:
+          price,
+
+        total_price:
+          calculatedValues.totalPrice,
+
+        quantity_kg:
+          calculatedValues.quantityKg,
+
+        supplier:
+          supplier.trim(),
+
+        created_by:
+          user.id,
+      });
+
+      await onSaved?.();
+
+      setQuantityBags(
+        ""
+      );
+
+      setBagPrice(
+        ""
+      );
+
+      setSupplier(
+        ""
+      );
+
+      setSuccess(
+        true
+      );
+
+      setTimeout(() => {
+        setSuccess(
+          false
+        );
+      }, 2000);
+
+    } catch (error) {
+      console.error(
+        "Failed to create feed stock:",
+        error
+      );
+    } finally {
+      setLoading(
+        false
+      );
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+
+      <h2 className="text-2xl font-bold text-slate-900 mb-2">
+        Add Feed Stock
+      </h2>
+
+      <p className="text-sm text-slate-500 mb-6">
+        Record a new feed purchase.
+      </p>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSave();
+        }}
+        className="space-y-4"
+      >
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Purchase Date
+          </label>
+
+          <input
+            type="date"
+            value={
+              recordDate
+            }
+            onChange={(e) =>
+              setRecordDate(
+                e.target.value
+              )
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Feed Type
+          </label>
+
+          <select
+            value={
+              feedType
+            }
+            onChange={(e) =>
+              setFeedType(
+                e.target.value
+              )
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          >
+            {FEED_TYPES.map(
+              (type) => (
+                <option
+                  key={type}
+                  value={type}
+                >
+                  {type}
+                </option>
+              )
+            )}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Number of Bags
+          </label>
+
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="e.g. 4"
+            value={
+              quantityBags
+            }
+            onChange={(e) =>
+              setQuantityBags(
+                e.target.value
+              )
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Bag Weight
+          </label>
+
+          <div className="relative">
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={
+                bagWeightKg
+              }
+              onChange={(e) =>
+                setBagWeightKg(
+                  e.target.value
+                )
+              }
+              className="w-full border border-slate-300 rounded-xl p-4 pr-16"
+              required
+            />
+
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-slate-500">
+              kg
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-500 mt-1">
+            Standard PoultryOps bag size is 25 kg.
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Price per Bag (₦)
+          </label>
+
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="e.g. 12500"
+            value={
+              bagPrice
+            }
+            onChange={(e) =>
+              setBagPrice(
+                e.target.value
+              )
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div className="rounded-2xl bg-blue-50 border border-blue-100 p-4">
+
+          <div className="flex items-center gap-2 text-blue-700 font-semibold">
+            <Calculator
+              size={18}
+            />
+
+            Purchase Calculation
+          </div>
+
+          <div className="mt-3 space-y-2">
+
+            <div className="flex justify-between text-sm">
+              <span className="text-slate-600">
+                Total Feed
+              </span>
+
+              <span className="font-bold text-slate-900">
+                {calculatedValues.quantityKg.toLocaleString(
+                  undefined,
+                  {
+                    maximumFractionDigits: 2,
+                  }
+                )}{" "}
+                kg
+              </span>
+            </div>
+
+            <div className="flex justify-between text-sm">
+              <span className="text-slate-600">
+                Total Purchase Price
+              </span>
+
+              <span className="font-bold text-blue-700">
+                ₦
+                {calculatedValues.totalPrice.toLocaleString(
+                  undefined,
+                  {
+                    maximumFractionDigits: 2,
+                  }
+                )}
+              </span>
+            </div>
+
+          </div>
+
+          <p className="text-xs text-blue-600 mt-3">
+            Bags × bag weight = total kg
+            <br />
+            Bags × price per bag = total purchase price
+          </p>
+
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Supplier
+          </label>
+
+          <input
+            type="text"
+            placeholder="Supplier name"
+            value={
+              supplier
+            }
+            onChange={(e) =>
+              setSupplier(
+                e.target.value
+              )
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+          />
+        </div>
+
+        <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
+
+          <div className="flex items-center gap-2 text-slate-500 text-xs uppercase tracking-wide">
+            <User
+              size={16}
+            />
+
+            Recorded By
+          </div>
+
+          <p className="font-semibold text-slate-900 mt-2">
+            {user?.email ||
+              "Signed-in user"}
+          </p>
+
+          <p className="text-xs text-slate-500 mt-1">
+            Automatically recorded from the signed-in account.
+          </p>
+
+        </div>
+
+        <SaveButton
+          loading={
+            loading
+          }
+          success={
+            success
+          }
+          label="Add Feed Stock"
+        />
+
+      </form>
+
+    </div>
+  );
+}
+
+
+========== components/feed-inventory/edit-feed-stock-form.tsx ==========
+
+
+"use client";
+
+import {
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import {
+  updateFeedStock,
+  getFeedPurchaseDetails,
+} from "@/lib/feedInventory";
+
+import {
+  normalizeFeedType,
+  getFeedTypeOptions,
+} from "@/lib/feed-types";
+
+import {
+  canEdit,
+} from "@/lib/permissions/governance";
+
+import SaveButton from "@/components/ui/save-button";
+
+import {
+  Calculator,
+  User,
+  X,
+} from "lucide-react";
+
+type Props = {
+  record: any;
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+  user: any;
+  profile?: any;
+};
+
+const DEFAULT_BAG_WEIGHT = 25;
+
+export default function EditFeedStockForm({
+  record,
+  onClose,
+  onSaved,
+  user,
+  profile,
+}: Props) {
+  const details = getFeedPurchaseDetails(record);
+
+  const [recordDate, setRecordDate] = useState(
+    record?.purchase_date ||
+      new Date().toISOString().split("T")[0]
+  );
+
+  /*
+   * Display legacy labels using their canonical
+   * equivalents in the feed-type dropdown.
+   */
+  const [feedType, setFeedType] = useState(
+    normalizeFeedType(record?.feed_type || "Starter")
+  );
+
+  const [quantityBags, setQuantityBags] = useState(
+    details.quantityBags
+      ? String(details.quantityBags)
+      : ""
+  );
+
+  const [bagWeightKg, setBagWeightKg] = useState(
+    details.bagWeightKg
+      ? String(details.bagWeightKg)
+      : String(DEFAULT_BAG_WEIGHT)
+  );
+
+  const [bagPrice, setBagPrice] = useState(
+    details.bagPrice
+      ? String(details.bagPrice)
+      : ""
+  );
+
+  const [supplier, setSupplier] = useState(
+    record?.supplier || ""
+  );
+
+  const [loading, setLoading] = useState(false);
+
+  const [success, setSuccess] = useState(false);
+
+  const [governanceError, setGovernanceError] =
+    useState<string | null>(null);
+
+  /*
+   * Preserve unknown historical feed types
+   * instead of silently replacing them.
+   */
+  const availableFeedTypes = getFeedTypeOptions(feedType);
+
+  /*
+   * Preserve the existing record-editing governance.
+   */
+  useEffect(() => {
+    const governanceResult = canEdit(
+      {
+        id: user?.id || "",
+        role: profile?.role || "",
+      },
+      record
+    );
+
+    if (!governanceResult.allowed) {
+      setGovernanceError(
+        governanceResult.reason ||
+          "You cannot edit this record at this time."
+      );
+    } else {
+      setGovernanceError(null);
+    }
+  }, [user, profile, record]);
+
+  /*
+   * Calculate purchase quantities and costs.
+   *
+   * Operational quantity remains KG-based.
+   */
+  const calculatedValues = useMemo(() => {
+    const bags = Number(quantityBags) || 0;
+    const weight = Number(bagWeightKg) || 0;
+    const price = Number(bagPrice) || 0;
+
+    return {
+      quantityKg: bags * weight,
+      totalPrice: bags * price,
+    };
+  }, [
+    quantityBags,
+    bagWeightKg,
+    bagPrice,
+  ]);
+
+  async function handleSave() {
+    if (governanceError || loading) {
+      return;
+    }
+
+    const bags = Number(quantityBags);
+    const weight = Number(bagWeightKg);
+    const price = Number(bagPrice);
+
+    if (
+      !record?.id ||
+      !feedType ||
+      !Number.isFinite(bags) ||
+      !Number.isFinite(weight) ||
+      !Number.isFinite(price) ||
+      bags <= 0 ||
+      weight <= 0 ||
+      price < 0
+    ) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      await updateFeedStock(record.id, {
+        purchase_date: recordDate,
+
+        /*
+         * Save the canonical feed-type label
+         * when the record is explicitly edited.
+         */
+        feed_type: normalizeFeedType(feedType),
+
+        quantity_bags: bags,
+        bag_weight_kg: weight,
+        bag_price: price,
+
+        total_price: calculatedValues.totalPrice,
+        quantity_kg: calculatedValues.quantityKg,
+
+        supplier: supplier.trim(),
+      });
+
+      await onSaved?.();
+
+      setSuccess(true);
+
+      setTimeout(() => {
+        setSuccess(false);
+        onClose();
+      }, 1500);
+    } catch (error) {
+      console.error(
+        "Failed to update feed stock:",
+        error
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (governanceError) {
+    return (
+      <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+        <div className="flex items-center justify-between mb-6">
+          <h2 className="text-2xl font-bold text-slate-900">
+            Edit Feed Stock
+          </h2>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            aria-label="Close"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-red-50 border border-red-200 p-4 mb-4">
+          <p className="text-red-700 text-sm">
+            {governanceError}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full rounded-xl border border-slate-200 px-6 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-all"
+        >
+          Close
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+      <div className="flex items-center justify-between mb-6">
+        <h2 className="text-2xl font-bold text-slate-900">
+          Edit Feed Stock
+        </h2>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+          aria-label="Close"
+        >
+          <X size={20} />
+        </button>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSave();
+        }}
+        className="space-y-4"
+      >
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Purchase Date
+          </label>
+
+          <input
+            type="date"
+            value={recordDate}
+            onChange={(e) =>
+              setRecordDate(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Feed Type
+          </label>
+
+          <select
+            value={feedType}
+            onChange={(e) =>
+              setFeedType(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          >
+            {availableFeedTypes.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Number of Bags
+          </label>
+
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            value={quantityBags}
+            onChange={(e) =>
+              setQuantityBags(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Bag Weight
+          </label>
+
+          <div className="relative">
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={bagWeightKg}
+              onChange={(e) =>
+                setBagWeightKg(e.target.value)
+              }
+              className="w-full border border-slate-300 rounded-xl p-4 pr-16"
+              required
+            />
+
+            <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-slate-500">
+              kg
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-500 mt-1">
+            Standard PoultryOps bag size is 25 kg.
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Price per Bag (₦)
+          </label>
+
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            value={bagPrice}
+            onChange={(e) =>
+              setBagPrice(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+            required
+          />
+        </div>
+
+        <div className="rounded-2xl bg-blue-50 border border-blue-100 p-4">
+          <div className="flex items-center gap-2 text-blue-700 font-semibold">
+            <Calculator size={18} />
+            Purchase Calculation
+          </div>
+
+          <div className="mt-3 space-y-2">
+            <div className="flex justify-between text-sm">
+              <span className="text-slate-600">
+                Total Feed
+              </span>
+
+              <span className="font-bold text-slate-900">
+                {calculatedValues.quantityKg.toLocaleString(
+                  undefined,
+                  {
+                    maximumFractionDigits: 2,
+                  }
+                )}{" "}
+                kg
+              </span>
+            </div>
+
+            <div className="flex justify-between text-sm">
+              <span className="text-slate-600">
+                Total Purchase Price
+              </span>
+
+              <span className="font-bold text-blue-700">
+                ₦
+                {calculatedValues.totalPrice.toLocaleString(
+                  undefined,
+                  {
+                    maximumFractionDigits: 2,
+                  }
+                )}
+              </span>
+            </div>
+          </div>
+
+          <p className="text-xs text-blue-600 mt-3">
+            Bags × bag weight = total kg
+            <br />
+            Bags × price per bag = total purchase price
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-2">
+            Supplier
+          </label>
+
+          <input
+            type="text"
+            placeholder="Supplier name"
+            value={supplier}
+            onChange={(e) =>
+              setSupplier(e.target.value)
+            }
+            className="w-full border border-slate-300 rounded-xl p-4"
+          />
+        </div>
+
+        <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
+          <div className="flex items-center gap-2 text-slate-500 text-xs uppercase tracking-wide">
+            <User size={16} />
+            Recorded By
+          </div>
+
+          <p className="font-semibold text-slate-900 mt-2">
+            {record?.profiles?.full_name ||
+              record?.profiles?.email ||
+              record?.created_by ||
+              user?.email ||
+              "Signed-in user"}
+          </p>
+
+          <p className="text-xs text-slate-500 mt-1">
+            Original recorder is retained for this purchase record.
+          </p>
+        </div>
+
+        <SaveButton
+          loading={loading}
+          success={success}
+          label="Update Feed Stock"
+        />
+      </form>
+    </div>
+  );
+}
+
+
+========== components/feed-inventory/feed-stock-list.tsx ==========
+
+
+import {
+  CalendarDays,
+  Package,
+  Pencil,
+  Truck,
+  User,
+} from "lucide-react";
+
+import {
+  getFeedPurchaseDetails,
+} from "@/lib/feedInventory";
+
+import {
+  normalizeFeedType,
+} from "@/lib/feed-types";
+
+import { formatDateOnly } from "@/lib/date-utils";
+
+type Props = {
+  records: any[];
+  onEdit: (
+    record: any
+  ) => void;
+};
+
+function formatNumber(
+  value: number
+) {
+  return value.toLocaleString(
+    undefined,
+    {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }
+  );
+}
+
+function formatCurrency(
+  value: number
+) {
+  return `₦${value.toLocaleString(
+    undefined,
+    {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }
+  )}`;
+}
+
+function formatDate(
+  value: string
+) {
+  if (!value) return "";
+
+  const formatted = formatDateOnly(value, "short");
+
+  return formatted === "Not recorded" ? "" : formatted;
+}
+
+export default function FeedStockList({
+  records,
+  onEdit,
+}: Props) {
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+      <div className="mb-6">
+        <h2 className="text-2xl font-bold text-slate-900">
+          Feed Stock Records
+        </h2>
+
+        <p className="text-slate-500 mt-1">
+          Feed purchases recorded for the selected period.
+        </p>
+      </div>
+
+      {records.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center">
+          <Package
+            size={36}
+            className="mx-auto text-slate-400"
+          />
+
+          <h3 className="mt-4 font-semibold text-slate-800">
+            No feed purchases found
+          </h3>
+
+          <p className="mt-1 text-sm text-slate-500">
+            Try another date range or record a new feed purchase.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {records.map((record) => {
+            const details =
+              getFeedPurchaseDetails(record);
+
+            const recordedBy =
+              record?.profiles?.full_name ||
+              record?.profiles?.email ||
+              record?.created_by ||
+              "Not recorded";
+
+            return (
+              <div
+                key={record.id}
+                className="rounded-2xl border border-slate-200 p-5 hover:shadow-md transition-all"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center flex-shrink-0">
+                      <Package
+                        size={23}
+                        className="text-blue-600"
+                      />
+                    </div>
+
+                    <div>
+                      <h3 className="font-bold text-lg text-slate-900">
+                        {normalizeFeedType(record.feed_type)}
+                      </h3>
+
+                      <p className="text-sm text-slate-500 mt-1 flex items-center gap-1.5">
+                        <CalendarDays size={14} />
+
+                        {formatDate(record.purchase_date)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onEdit(record)}
+                    className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 flex items-center gap-2 flex-shrink-0"
+                  >
+                    <Pencil size={16} />
+                    Edit
+                  </button>
+                </div>
+
+                <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-slate-500">
+                      Quantity
+                    </p>
+
+                    <p className="text-xl font-bold text-slate-900 mt-1">
+                      {formatNumber(details.quantityBags)}{" "}
+                      {details.quantityBags === 1
+                        ? "bag"
+                        : "bags"}
+                    </p>
+
+                    <p className="text-sm text-slate-500 mt-1">
+                      {formatNumber(details.quantityKg)} kg
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-slate-500">
+                      Price per Bag
+                    </p>
+
+                    <p className="text-xl font-bold text-slate-900 mt-1">
+                      {formatCurrency(details.bagPrice)}
+                    </p>
+
+                    <p className="text-sm text-slate-500 mt-1">
+                      {formatNumber(details.bagWeightKg)} kg per bag
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-slate-500">
+                      Total Purchase
+                    </p>
+
+                    <p className="text-xl font-bold text-blue-600 mt-1">
+                      {formatCurrency(details.totalPrice)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+                      <Truck size={14} />
+                      Supplier
+                    </p>
+
+                    <p className="font-semibold text-slate-900 mt-1">
+                      {record.supplier || "Not provided"}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+                      <User size={14} />
+                      Recorded By
+                    </p>
+
+                    <p className="font-semibold text-slate-900 mt-1">
+                      {recordedBy}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+========== components/dashboard/feed-alert.tsx ==========
+

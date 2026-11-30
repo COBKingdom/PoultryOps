@@ -10,6 +10,7 @@ import {
   MapPin,
   Pencil,
   Phone,
+  RotateCcw,
   User,
 } from "lucide-react";
 
@@ -20,6 +21,7 @@ import {
 
 import {
   CustomerPayment,
+  CustomerRefund,
   correctCustomerPayment,
 } from "@/lib/customer-payments";
 
@@ -32,9 +34,11 @@ type Props = {
   customer: CustomerBalance;
   sales: CustomerSaleBalance[];
   payments: CustomerPayment[];
+  refunds: CustomerRefund[];
   currency: string;
   onBack: () => void;
   onAcceptPayment: () => void;
+  onRefund: () => void;
   onPaymentCorrected: () => Promise<void> | void;
 };
 
@@ -62,9 +66,11 @@ export default function CustomerAccount({
   customer,
   sales,
   payments,
+  refunds,
   currency,
   onBack,
   onAcceptPayment,
+  onRefund,
   onPaymentCorrected,
 }: Props) {
   const { can } = usePermissions();
@@ -192,16 +198,29 @@ export default function CustomerAccount({
           </div>
         </div>
 
-        {Number(customer.outstanding_balance || 0) > 0 && (
-          <button
-            type="button"
-            onClick={onAcceptPayment}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
-          >
-            <CreditCard size={18} />
-            Accept Payment
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {payments.length > 0 && (
+            <button
+              type="button"
+              onClick={onRefund}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
+            >
+              <RotateCcw size={18} />
+              Refund
+            </button>
+          )}
+
+          {Number(customer.outstanding_balance || 0) > 0 && (
+            <button
+              type="button"
+              onClick={onAcceptPayment}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
+            >
+              <CreditCard size={18} />
+              Accept Payment
+            </button>
+          )}
+        </div>
       </div>
 
       {/* CUSTOMER INFORMATION */}
@@ -250,7 +269,7 @@ export default function CustomerAccount({
             Number(customer.total_paid || 0),
             currency
           )}
-          sublabel="Payments received"
+          sublabel="Payments received, less refunds"
           green
         />
 
@@ -401,6 +420,85 @@ export default function CustomerAccount({
                         </button>
                       </td>
                     )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* REFUND HISTORY */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+          <div>
+            <h3 className="font-semibold text-slate-900">
+              Refund History
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Refunds issued against customer payments
+            </p>
+          </div>
+
+          {refunds.length > 0 && (
+            <span className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
+              {refunds.length} refund{refunds.length === 1 ? "" : "s"}
+            </span>
+          )}
+        </div>
+
+        {refunds.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            No refunds have been recorded for this customer.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px]">
+              <thead className="bg-slate-50">
+                <tr>
+                  <Th>Date</Th>
+                  <Th>Method</Th>
+                  <Th>Reason</Th>
+                  <Th>Reference</Th>
+                  <Th right>Refund Amount</Th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100">
+                {refunds.map((refund) => (
+                  <tr key={refund.id}>
+                    <td className="px-5 py-4 text-sm text-slate-600">
+                      <span className="inline-flex items-center gap-2">
+                        <CalendarDays size={15} />
+                        {formatDate(refund.refund_date)}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-4 text-sm font-medium text-slate-900">
+                      {refund.refund_method}
+                    </td>
+
+                    <td className="max-w-sm px-5 py-4 text-sm text-slate-700">
+                      <p className="whitespace-normal">
+                        {refund.reason}
+                      </p>
+                      {refund.notes && (
+                        <p className="mt-1 whitespace-normal text-xs text-slate-500">
+                          {refund.notes}
+                        </p>
+                      )}
+                    </td>
+
+                    <td className="px-5 py-4 text-sm text-slate-600">
+                      {refund.reference || "—"}
+                    </td>
+
+                    <td className="px-5 py-4 text-right text-sm font-bold text-red-600">
+                      {formatCurrency(
+                        Number(refund.amount || 0),
+                        currency
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

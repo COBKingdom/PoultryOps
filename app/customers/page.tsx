@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -21,7 +22,10 @@ import {
 
 import {
   getCustomerPayments,
+  getCustomerRefunds,
+  getCustomerPaymentRefundableAmounts,
   CustomerPayment,
+  CustomerRefund,
 } from "@/lib/customer-payments";
 
 import { getFarmFlocks } from "@/lib/flocks";
@@ -37,6 +41,7 @@ import CustomerList from "@/components/customers/customer-list";
 import DebtorsList from "@/components/customers/debtors-list";
 import CustomerAccount from "@/components/customers/customer-account";
 import AcceptPaymentForm from "@/components/customers/accept-payment-form";
+import RefundForm from "@/components/customers/refund-form";
 
 import { useCustomers } from "@/hooks/useCustomers";
 
@@ -87,6 +92,9 @@ export default function CustomersPage() {
   const [accountPayments, setAccountPayments] =
     useState<CustomerPayment[]>([]);
 
+  const [accountRefunds, setAccountRefunds] =
+    useState<CustomerRefund[]>([]);
+
   const [accountLoading, setAccountLoading] =
     useState(false);
 
@@ -95,6 +103,18 @@ export default function CustomersPage() {
 
   const [showPaymentForm, setShowPaymentForm] =
     useState(false);
+
+  const [showRefundForm, setShowRefundForm] =
+    useState(false);
+
+  const [refundableAmounts, setRefundableAmounts] =
+    useState<Record<string, number>>({});
+
+  const [refundLoading, setRefundLoading] =
+    useState(false);
+
+  const [refundLoadError, setRefundLoadError] =
+    useState("");
 
   const [flockFilter, setFlockFilter] = useState("");
   const [page, setPage] = useState(1);
@@ -209,13 +229,15 @@ export default function CustomersPage() {
       setAccountLoading(true);
       setSelectedCustomer(customer);
 
-      const [sales, payments] = await Promise.all([
+      const [sales, payments, refunds] = await Promise.all([
         getCustomerSales(farmId, customer.customer_id),
         getCustomerPayments(farmId, customer.customer_id),
+        getCustomerRefunds(farmId, customer.customer_id),
       ]);
 
       setAccountSales(sales);
       setAccountPayments(payments);
+      setAccountRefunds(refunds);
     } catch (err) {
       console.error("Failed to load customer account:", err);
 
@@ -232,15 +254,48 @@ export default function CustomersPage() {
     setShowPaymentForm(true);
   }
 
+  async function openRefund() {
+    if (!selectedCustomer || !farmId) return;
+
+    setRefundLoading(true);
+    setRefundLoadError("");
+    setShowRefundForm(true);
+
+    try {
+      const payments = await getCustomerPayments(
+        farmId,
+        selectedCustomer.customer_id
+      );
+
+      const amounts = await getCustomerPaymentRefundableAmounts(
+        payments
+      );
+
+      setAccountPayments(payments);
+      setRefundableAmounts(amounts);
+    } catch (err) {
+      console.error("Failed to load refundable payments:", err);
+
+      setRefundLoadError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load refundable payment balances."
+      );
+    } finally {
+      setRefundLoading(false);
+    }
+  }
+
   async function handlePaymentSaved() {
     await refresh();
 
     if (selectedCustomer && farmId) {
       try {
-        const [customer, sales, payments] = await Promise.all([
+        const [customer, sales, payments, refunds] = await Promise.all([
           getCustomer(farmId, selectedCustomer.customer_id),
           getCustomerSales(farmId, selectedCustomer.customer_id),
           getCustomerPayments(farmId, selectedCustomer.customer_id),
+          getCustomerRefunds(farmId, selectedCustomer.customer_id),
         ]);
 
         if (customer) {
@@ -249,6 +304,7 @@ export default function CustomersPage() {
 
         setAccountSales(sales);
         setAccountPayments(payments);
+        setAccountRefunds(refunds);
       } catch (err) {
         console.error(
           "Failed to refresh customer account:",
@@ -288,11 +344,13 @@ export default function CustomersPage() {
               customer={selectedCustomer}
               sales={accountSales}
               payments={accountPayments}
+              refunds={accountRefunds}
               currency={currency}
               onBack={() => setSelectedCustomer(null)}
               onAcceptPayment={() =>
                 openPayment(selectedCustomer)
               }
+              onRefund={openRefund}
               onPaymentCorrected={handlePaymentSaved}
             />
           )}
@@ -308,6 +366,43 @@ export default function CustomersPage() {
               onClose={() => setShowPaymentForm(false)}
               onSaved={handlePaymentSaved}
             />
+          )}
+
+          {showRefundForm && (
+            refundLoading ? (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+                <div className="rounded-2xl bg-white px-6 py-5 text-sm font-medium text-slate-700 shadow-xl">
+                  Loading refundable payments...
+                </div>
+              </div>
+            ) : refundLoadError ? (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+                <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+                  <h3 className="text-lg font-bold text-slate-900">
+                    Unable to open refund
+                  </h3>
+                  <p className="mt-2 text-sm text-red-700">
+                    {refundLoadError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowRefundForm(false)}
+                    className="mt-5 w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <RefundForm
+                customerName={selectedCustomer.name}
+                payments={accountPayments}
+                refundableAmounts={refundableAmounts}
+                currency={currency}
+                onClose={() => setShowRefundForm(false)}
+                onSaved={handlePaymentSaved}
+              />
+            )
           )}
         </div>
       </AppShell>
