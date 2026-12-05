@@ -1,7 +1,8 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
-import { X, Calendar, Package, Truck, FileText } from "lucide-react";
+import { X, Package, Truck, FileText } from "lucide-react";
 import { getLocalDateString } from "@/lib/date-utils";
 
 type Props = {
@@ -20,6 +21,8 @@ type FormData = {
   custom_breed: string;
   age_weeks: string;
   age_days: string;
+  average_weight_at_start_kg: string;
+  current_average_weight_kg: string;
   supplier: string;
   arrival_date: string;
   house: string;
@@ -73,8 +76,7 @@ const BREEDS_BY_TYPE: Record<string, string[]> = {
   Other: ["Other"],
 };
 
-// These are retained only for compatibility with existing flock records.
-// They are not offered for new registrations.
+// Retained for compatibility with existing flock records.
 const LEGACY_BIRD_TYPES = ["Growers", "Cockerels"];
 
 export default function FlockModal({
@@ -95,6 +97,8 @@ export default function FlockModal({
     custom_breed: "",
     age_weeks: "",
     age_days: "",
+    average_weight_at_start_kg: "",
+    current_average_weight_kg: "",
     supplier: "",
     arrival_date: "",
     house: "",
@@ -106,8 +110,7 @@ export default function FlockModal({
     if (isOpen) {
       if (flock) {
         // Convert stored decimal age_weeks back into weeks + days.
-        // Round to the nearest whole day first so values such as 24.43
-        // reliably display as 24 weeks + 3 days.
+        // Round to the nearest whole day first.
         const ageWeeks = Number(flock.age_weeks);
         const totalDays = Math.round(ageWeeks * 7);
         const weeks = Math.floor(totalDays / 7);
@@ -130,6 +133,14 @@ export default function FlockModal({
           custom_breed: isKnownBreed ? "" : storedBreed,
           age_weeks: flock.age_weeks ? String(weeks) : "",
           age_days: flock.age_weeks ? String(days) : "",
+          average_weight_at_start_kg:
+            flock.average_weight_at_start_kg != null
+              ? String(flock.average_weight_at_start_kg)
+              : "",
+          current_average_weight_kg:
+            flock.current_average_weight_kg != null
+              ? String(flock.current_average_weight_kg)
+              : "",
           supplier: flock.supplier || "",
           arrival_date: flock.arrival_date || "",
           house: flock.house || "",
@@ -154,6 +165,8 @@ export default function FlockModal({
       custom_breed: "",
       age_weeks: "",
       age_days: "",
+      average_weight_at_start_kg: "",
+      current_average_weight_kg: "",
       supplier: "",
       arrival_date: "",
       house: "",
@@ -220,7 +233,6 @@ export default function FlockModal({
       newErrors.custom_breed = "Please specify the breed";
     }
 
-
     if (
       formData.arrival_date &&
       formData.arrival_date > getLocalDateString()
@@ -248,6 +260,30 @@ export default function FlockModal({
         newErrors.age_days = "Days must be between 0 and 6.";
       }
     }
+
+    // Weight fields are optional, but any entered value must be valid.
+    const weightFields = [
+      {
+        key: "average_weight_at_start_kg",
+        value: formData.average_weight_at_start_kg,
+        label: "Average weight at start",
+      },
+      {
+        key: "current_average_weight_kg",
+        value: formData.current_average_weight_kg,
+        label: "Current average weight",
+      },
+    ];
+
+    weightFields.forEach(({ key, value, label }) => {
+      if (value.trim() !== "") {
+        const weight = Number(value);
+
+        if (!Number.isFinite(weight) || weight <= 0) {
+          newErrors[key] = `${label} must be greater than zero`;
+        }
+      }
+    });
 
     setErrors(newErrors);
 
@@ -287,6 +323,17 @@ export default function FlockModal({
         age_weeks: hasAge
           ? Math.round((weeks + days / 7) * 100) / 100
           : null,
+
+        average_weight_at_start_kg:
+          formData.average_weight_at_start_kg.trim() !== ""
+            ? Number(formData.average_weight_at_start_kg)
+            : null,
+
+        current_average_weight_kg:
+          formData.current_average_weight_kg.trim() !== ""
+            ? Number(formData.current_average_weight_kg)
+            : null,
+
         supplier: formData.supplier || null,
         arrival_date: formData.arrival_date || null,
         house: formData.house || null,
@@ -395,19 +442,14 @@ export default function FlockModal({
                   >
                     <option value="Layers">Layers</option>
                     <option value="Broilers">Broilers</option>
-                    <option value="Dual Purpose">
-                      Dual Purpose
-                    </option>
+                    <option value="Dual Purpose">Dual Purpose</option>
                     <option value="Indigenous / Local">
                       Indigenous / Local
                     </option>
                     <option value="Other">Other</option>
 
-                    {/* Preserve old flock records */}
                     {flock &&
-                      LEGACY_BIRD_TYPES.includes(
-                        formData.bird_type
-                      ) && (
+                      LEGACY_BIRD_TYPES.includes(formData.bird_type) && (
                         <option value={formData.bird_type}>
                           {formData.bird_type}
                         </option>
@@ -453,9 +495,7 @@ export default function FlockModal({
                         : "border-slate-300"
                     }`}
                   >
-                    <option value="">
-                      Select breed
-                    </option>
+                    <option value="">Select breed</option>
 
                     {breedOptions.map((breed) => (
                       <option key={breed} value={breed}>
@@ -523,6 +563,8 @@ export default function FlockModal({
 
                   <input
                     type="number"
+                    min="1"
+                    step="1"
                     value={formData.quantity}
                     onChange={(e) =>
                       setFormData({
@@ -617,16 +659,85 @@ export default function FlockModal({
                     </div>
                   </div>
                 </div>
+
+                {/* AVERAGE WEIGHT AT START */}
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Average Weight at Start (kg)
+                  </label>
+
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={formData.average_weight_at_start_kg}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        average_weight_at_start_kg: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. 0.045"
+                    className={`w-full rounded-xl border px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 ${
+                      errors.average_weight_at_start_kg
+                        ? "border-red-300"
+                        : "border-slate-300"
+                    }`}
+                  />
+
+                  {errors.average_weight_at_start_kg && (
+                    <p className="mt-1 text-sm text-red-600">
+                      {errors.average_weight_at_start_kg}
+                    </p>
+                  )}
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    Average weight per bird when the flock arrives.
+                  </p>
+                </div>
+
+                {/* CURRENT AVERAGE WEIGHT */}
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-slate-700">
+                    Current Average Weight (kg)
+                  </label>
+
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={formData.current_average_weight_kg}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        current_average_weight_kg: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. 0.850"
+                    className={`w-full rounded-xl border px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 ${
+                      errors.current_average_weight_kg
+                        ? "border-red-300"
+                        : "border-slate-300"
+                    }`}
+                  />
+
+                  {errors.current_average_weight_kg && (
+                    <p className="mt-1 text-sm text-red-600">
+                      {errors.current_average_weight_kg}
+                    </p>
+                  )}
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    Update this manually as your birds grow.
+                  </p>
+                </div>
               </div>
             </div>
 
             {/* SOURCE INFORMATION */}
             <div>
               <h3 className="text-xl font-bold text-slate-900 mb-5 flex items-center gap-2">
-                <Truck
-                  className="text-purple-600"
-                  size={22}
-                />
+                <Truck className="text-purple-600" size={22} />
                 Source Information
               </h3>
 
@@ -725,10 +836,7 @@ export default function FlockModal({
             {/* NOTES */}
             <div>
               <h3 className="text-xl font-bold text-slate-900 mb-5 flex items-center gap-2">
-                <FileText
-                  className="text-slate-600"
-                  size={22}
-                />
+                <FileText className="text-slate-600" size={22} />
                 Notes
               </h3>
 

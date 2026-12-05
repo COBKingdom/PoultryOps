@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { formatDateOnly } from "@/lib/date-utils";
-import type { ComponentType } from "react";
+import type { ComponentType, FormEvent } from "react";
 
 import {
   Activity,
@@ -17,6 +17,7 @@ import {
   Package,
   ReceiptText,
   ShoppingCart,
+  Scale,
   Skull,
   Wallet,
 } from "lucide-react";
@@ -90,6 +91,27 @@ function formatNumber(value: unknown) {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   });
+}
+
+function formatWeight(value: unknown) {
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return "Not recorded";
+  }
+
+  const weight = Number(value);
+
+  if (!Number.isFinite(weight) || weight <= 0) {
+    return "Not recorded";
+  }
+
+  return `${weight.toLocaleString(undefined, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 3,
+  })} kg`;
 }
 
 function formatCurrency(value: unknown, currency = "NGN") {
@@ -1434,6 +1456,15 @@ export default function FlockDetailsPage() {
   const [archiveError, setArchiveError] =
     useState<string | null>(null);
 
+  const [currentWeightInput, setCurrentWeightInput] =
+    useState("");
+  const [weightSaving, setWeightSaving] =
+    useState(false);
+  const [weightError, setWeightError] =
+    useState<string | null>(null);
+  const [weightSuccess, setWeightSuccess] =
+    useState<string | null>(null);
+
   const [activeTab, setActiveTab] =
     useState<TabId>("overview");
 
@@ -1460,6 +1491,12 @@ export default function FlockDetailsPage() {
 
         setFlock(flockData);
         setAvailableBirds(available);
+        setCurrentWeightInput(
+          flockData?.current_average_weight_kg === null ||
+          flockData?.current_average_weight_kg === undefined
+            ? ""
+            : String(flockData.current_average_weight_kg)
+        );
       } catch (err) {
         console.error(
           "Error loading flock:",
@@ -1608,6 +1645,73 @@ export default function FlockDetailsPage() {
 
     loadOperationalData();
   }, [flockId, flock?.farm_id]);
+
+  async function saveCurrentWeight(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    if (!flockId || !flock?.farm_id) {
+      setWeightError("Unable to identify this flock.");
+      return;
+    }
+
+    const trimmedValue = currentWeightInput.trim();
+    const parsedWeight =
+      trimmedValue === "" ? null : Number(trimmedValue);
+
+    if (
+      parsedWeight !== null &&
+      (!Number.isFinite(parsedWeight) || parsedWeight <= 0)
+    ) {
+      setWeightError("Enter a valid weight greater than zero.");
+      setWeightSuccess(null);
+      return;
+    }
+
+    try {
+      setWeightSaving(true);
+      setWeightError(null);
+      setWeightSuccess(null);
+
+      const { data, error: updateError } = await supabase
+        .from("flocks")
+        .update({
+          current_average_weight_kg: parsedWeight,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", flockId)
+        .eq("farm_id", flock.farm_id)
+        .select("*")
+        .single();
+
+      if (updateError) {
+        throw updateError;
+      }
+
+      setFlock(data);
+      setCurrentWeightInput(
+        data.current_average_weight_kg === null ||
+        data.current_average_weight_kg === undefined
+          ? ""
+          : String(data.current_average_weight_kg)
+      );
+      setWeightSuccess(
+        parsedWeight === null
+          ? "Current average weight cleared."
+          : "Current average weight updated successfully."
+      );
+    } catch (err) {
+      console.error("Failed to update flock weight:", err);
+      setWeightError(
+        err instanceof Error
+          ? err.message
+          : "Unable to update the current average weight. Please try again."
+      );
+    } finally {
+      setWeightSaving(false);
+    }
+  }
 
   function handleArchive() {
     if (!flockId) return;
@@ -1998,7 +2102,89 @@ export default function FlockDetailsPage() {
                       flock.quantity
                     )}
                   />
+
+                  <InfoCard
+                    label="Average Weight at Start"
+                    value={formatWeight(
+                      flock.average_weight_at_start_kg
+                    )}
+                  />
+
+                  <InfoCard
+                    label="Current Average Weight"
+                    value={formatWeight(
+                      flock.current_average_weight_kg
+                    )}
+                  />
                 </div>
+
+                <form
+                  onSubmit={saveCurrentWeight}
+                  className="rounded-2xl border border-blue-100 bg-blue-50/60 p-5"
+                >
+                  <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+                    <div className="max-w-xl">
+                      <div className="flex items-center gap-2">
+                        <Scale size={19} className="text-blue-600" />
+                        <h3 className="text-lg font-bold text-slate-900">
+                          Update Current Average Weight
+                        </h3>
+                      </div>
+                      <p className="mt-1 text-sm text-slate-600">
+                        Enter the latest average weight per bird in kilograms.
+                        You can enter decimal values, such as 0.045 kg for 45 g.
+                        This value is updated manually and is not calculated from the flock age.
+                      </p>
+                    </div>
+
+                    <div className="flex w-full flex-col gap-2 md:max-w-xs">
+                      <label
+                        htmlFor="current-average-weight"
+                        className="text-xs font-semibold uppercase tracking-wide text-slate-600"
+                      >
+                        Current Average Weight (kg)
+                      </label>
+                      <input
+                        id="current-average-weight"
+                        type="number"
+                        min="0.001"
+                        step="0.001"
+                        inputMode="decimal"
+                        value={currentWeightInput}
+                        onChange={(event) => {
+                          setCurrentWeightInput(event.target.value);
+                          setWeightError(null);
+                          setWeightSuccess(null);
+                        }}
+                        placeholder="e.g. 0.850"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      />
+                      <button
+                        type="submit"
+                        disabled={weightSaving}
+                        className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {weightSaving ? "Saving..." : "Save Current Weight"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {weightError && (
+                    <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {weightError}
+                    </p>
+                  )}
+
+                  {weightSuccess && (
+                    <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+                      {weightSuccess}
+                    </p>
+                  )}
+
+                  <p className="mt-3 text-xs text-slate-500">
+                    Leave the field empty and save to clear the current weight. The starting weight remains unchanged.
+                  </p>
+                </form>
 
                 <div>
                   <h3 className="text-xl font-bold text-slate-900">
