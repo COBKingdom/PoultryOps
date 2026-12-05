@@ -1946,21 +1946,23 @@ export default function FlockDetailsPage() {
               description="Registered quantity"
             />
 
-<KpiCard
-  title="Age at Start"
-  value={formatAgeAtStart(
-    flock.age_weeks
-  )}
-  icon={Calendar}
-/>
+            <KpiCard
+              title="Current Age"
+              value={formatCurrentAge(
+                flock
+              )}
+              icon={Calendar}
+              description="Flock age"
+            />
 
-<KpiCard
-  title="Current Age"
-  value={formatCurrentAge(
-    flock
-  )}
-  icon={Calendar}
-/>
+            <KpiCard
+              title="Current Avg Weight"
+              value={formatWeight(
+                flock.current_average_weight_kg
+              )}
+              icon={Scale}
+              description="Per bird"
+            />
 
           </div>
         </div>
