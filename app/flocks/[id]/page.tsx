@@ -39,6 +39,7 @@ type TabId =
   | "overview"
   | "production"
   | "feed"
+  | "fcr"
   | "health"
   | "mortality"
   | "sales"
@@ -62,12 +63,14 @@ type OperationalData = {
   mortality: any[];
   sales: any[];
   expenses: any[];
+  weightChecks: any[];
 };
 
 const TABS: Tab[] = [
   { id: "overview", label: "Overview", icon: Activity },
   { id: "production", label: "Production", icon: Egg },
   { id: "feed", label: "Feed", icon: Package },
+  { id: "fcr", label: "FCR", icon: Activity },
   { id: "health", label: "Health", icon: HeartPulse },
   { id: "mortality", label: "Mortality", icon: Skull },
   { id: "sales", label: "Sales", icon: ShoppingCart },
@@ -690,6 +693,213 @@ function FeedTab({
           ]}
         />
       )}
+    </div>
+  );
+}
+
+function FCRTab({
+  records,
+  feedRecords,
+  flock,
+  onSaved,
+}: {
+  records: any[];
+  feedRecords: any[];
+  flock: any;
+  onSaved: () => Promise<void> | void;
+}) {
+  const { user } = useAuth();
+  const [recordDate, setRecordDate] = useState(
+    new Date().toISOString().slice(0, 10)
+  );
+  const [averageWeight, setAverageWeight] = useState("");
+  const [sampleSize, setSampleSize] = useState("10");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const sortedChecks = [...records].sort((a, b) =>
+    String(a.weight_date).localeCompare(String(b.weight_date))
+  );
+
+  const periods = sortedChecks.slice(1).map((current, index) => {
+    const previous = sortedChecks[index];
+    const fromDate = String(previous.weight_date);
+    const toDate = String(current.weight_date);
+    const feedKg = feedRecords.reduce((sum, record) => {
+      const date = String(record.feed_date || "");
+      return date > fromDate && date <= toDate
+        ? sum + Number(record.quantity_kg || 0)
+        : sum;
+    }, 0);
+    const gainPerBird =
+      Number(current.average_weight_kg || 0) -
+      Number(previous.average_weight_kg || 0);
+    const estimatedWeightGainKg =
+      gainPerBird * Number(flock.quantity || 0);
+    const fcr = estimatedWeightGainKg > 0
+      ? feedKg / estimatedWeightGainKg
+      : null;
+
+    return {
+      id: current.id,
+      fromDate,
+      toDate,
+      startWeight: Number(previous.average_weight_kg || 0),
+      endWeight: Number(current.average_weight_kg || 0),
+      feedKg,
+      gainPerBird,
+      estimatedWeightGainKg,
+      fcr,
+    };
+  });
+
+  const validPeriods = periods.filter((period) => period.fcr !== null);
+  const latestPeriod = validPeriods[validPeriods.length - 1];
+  const totalFeed = feedRecords.reduce(
+    (sum, record) => sum + Number(record.quantity_kg || 0),
+    0
+  );
+
+  async function saveWeightCheck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const weight = Number(averageWeight);
+    const sample = Number(sampleSize);
+
+    if (!recordDate || !Number.isFinite(weight) || weight <= 0) {
+      setError("Enter a valid recording date and average bird weight.");
+      setSuccess(null);
+      return;
+    }
+    if (!Number.isInteger(sample) || sample < 1) {
+      setError("Sample size must be at least one bird.");
+      setSuccess(null);
+      return;
+    }
+    if (sortedChecks.some((record) => record.weight_date === recordDate)) {
+      setError("A weight record already exists for this date. Choose another date.");
+      setSuccess(null);
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setError(null);
+      setSuccess(null);
+      const { error: insertError } = await supabase
+        .from("flock_weight_records")
+        .insert({
+          farm_id: flock.farm_id,
+          flock_id: flock.id,
+          weight_date: recordDate,
+          average_weight_kg: weight,
+          sample_size: sample,
+          created_by: user?.id,
+        });
+      if (insertError) throw insertError;
+
+      const { error: updateError } = await supabase
+        .from("flocks")
+        .update({
+          current_average_weight_kg: weight,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", flock.id)
+        .eq("farm_id", flock.farm_id);
+      if (updateError) throw updateError;
+
+      setAverageWeight("");
+      setSuccess("Weight record saved successfully.");
+      await onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save the weight record.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (flock.bird_type !== "Broilers") {
+    return (
+      <div className="rounded-2xl border border-blue-100 bg-blue-50 p-6">
+        <h3 className="text-xl font-bold text-slate-900">Feed Conversion Ratio</h3>
+        <p className="mt-2 text-sm text-slate-600">
+          Broiler liveweight FCR is available for Broilers flocks. Layers will use a separate feed-per-egg production efficiency measure.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h3 className="text-2xl font-bold text-slate-900">Broiler Feed Conversion Ratio (FCR)</h3>
+        <p className="mt-1 text-sm text-slate-500">
+          Track feed consumed against liveweight gain using dated average-weight measurements.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <KpiCard title="Latest FCR" value={latestPeriod ? latestPeriod.fcr!.toFixed(2) : "—"} icon={Activity} description="kg feed per kg estimated gain" />
+        <KpiCard title="Feed Recorded" value={`${formatNumber(totalFeed)} kg`} icon={Package} description="All flock feed records" />
+        <KpiCard title="Weight Checks" value={formatNumber(records.length)} icon={Scale} description="Dated average-weight records" />
+      </div>
+
+      <form onSubmit={saveWeightCheck} className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+        <h4 className="text-lg font-bold text-slate-900">Record Average Bird Weight</h4>
+        <p className="mt-1 text-sm text-slate-500">Weigh a representative sample and enter its average weight per bird.</p>
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <label className="text-sm font-semibold text-slate-700">Recording Date
+            <input type="date" value={recordDate} onChange={(event) => setRecordDate(event.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal" />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">Average Weight (kg)
+            <input type="number" min="0.001" step="0.001" value={averageWeight} onChange={(event) => setAverageWeight(event.target.value)} placeholder="e.g. 1.250" required className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal" />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">Birds Sampled
+            <input type="number" min="1" step="1" value={sampleSize} onChange={(event) => setSampleSize(event.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal" />
+          </label>
+        </div>
+        {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+        {success && <p className="mt-3 text-sm text-emerald-700">{success}</p>}
+        <button type="submit" disabled={saving} className="mt-4 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+          {saving ? "Saving..." : "Save Weight Record"}
+        </button>
+      </form>
+
+      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        <strong>Calculation note:</strong> FCR is estimated using the flock's registered starting bird quantity multiplied by the change in average weight per bird. Mortality and birds sold are not yet adjusted by their individual weights, so periods with significant removals may be less precise. Feed is taken from recorded consumption, not purchases.
+      </div>
+
+      <section className="space-y-3">
+        <h4 className="text-lg font-bold text-slate-900">FCR Performance by Period</h4>
+        {periods.length === 0 ? (
+          <div className="rounded-2xl border-2 border-dashed border-slate-200 p-8 text-center">
+            <Scale className="mx-auto mb-3 text-slate-400" size={28} />
+            <p className="font-semibold text-slate-800">Add at least two weight records</p>
+            <p className="mt-1 text-sm text-slate-500">FCR will be calculated for the feed consumed between consecutive weight checks.</p>
+          </div>
+        ) : (
+          <RecordTable rows={[...periods].reverse()} columns={[
+            { label: "Period", render: (row) => `${formatDate(row.fromDate)} – ${formatDate(row.toDate)}` },
+            { label: "Weight Change / Bird", render: (row) => `${row.gainPerBird >= 0 ? "+" : ""}${row.gainPerBird.toFixed(3)} kg` },
+            { label: "Feed Consumed", render: (row) => `${formatNumber(row.feedKg)} kg` },
+            { label: "Estimated Gain", render: (row) => `${formatNumber(row.estimatedWeightGainKg)} kg` },
+            { label: "FCR", render: (row) => row.fcr === null ? "Not available" : <span className="font-bold text-slate-900">{row.fcr.toFixed(2)}</span> },
+          ]} />
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <h4 className="text-lg font-bold text-slate-900">Weight History</h4>
+        {sortedChecks.length === 0 ? (
+          <p className="text-sm text-slate-500">No weight measurements recorded yet.</p>
+        ) : (
+          <RecordTable rows={[...sortedChecks].reverse()} columns={[
+            { label: "Date", render: (row) => formatDate(row.weight_date) },
+            { label: "Average Weight", render: (row) => `${Number(row.average_weight_kg).toFixed(3)} kg` },
+            { label: "Birds Sampled", render: (row) => formatNumber(row.sample_size) },
+          ]} />
+        )}
+      </section>
     </div>
   );
 }
@@ -1435,6 +1645,7 @@ export default function FlockDetailsPage() {
       mortality: [],
       sales: [],
       expenses: [],
+      weightChecks: [],
     });
 
   const [loading, setLoading] = useState(true);
@@ -1547,6 +1758,7 @@ export default function FlockDetailsPage() {
           mortalityResult,
           salesResult,
           expensesResult,
+          weightChecksResult,
         ] = await Promise.all([
           supabase
             .from("egg_production")
@@ -1600,6 +1812,13 @@ export default function FlockDetailsPage() {
             .order("expense_date", {
               ascending: false,
             }),
+
+          supabase
+            .from("flock_weight_records")
+            .select("*")
+            .eq("farm_id", flock.farm_id)
+            .eq("flock_id", flockId)
+            .order("weight_date", { ascending: true }),
         ]);
 
         const results = [
@@ -1609,6 +1828,7 @@ export default function FlockDetailsPage() {
           mortalityResult,
           salesResult,
           expensesResult,
+          weightChecksResult,
         ];
 
         const failed = results.find(
@@ -1626,6 +1846,7 @@ export default function FlockDetailsPage() {
           mortality: mortalityResult.data || [],
           sales: salesResult.data || [],
           expenses: expensesResult.data || [],
+          weightChecks: weightChecksResult.data || [],
         });
       } catch (err) {
         console.error(
@@ -2219,6 +2440,24 @@ export default function FlockDetailsPage() {
               <FeedTab
                 records={operationalData.feed}
                 flock={flock}
+              />
+            )}
+
+            {activeTab === "fcr" && (
+              <FCRTab
+                records={operationalData.weightChecks}
+                feedRecords={operationalData.feed}
+                flock={flock}
+                onSaved={async () => {
+                  const [{ data: weights, error: weightsError }, { data: updatedFlock, error: flockError }] = await Promise.all([
+                    supabase.from("flock_weight_records").select("*").eq("farm_id", flock.farm_id).eq("flock_id", flockId).order("weight_date", { ascending: true }),
+                    getFlockById(flockId).then((data) => ({ data, error: null })).catch((error) => ({ data: null, error })),
+                  ]);
+                  if (weightsError) throw weightsError;
+                  if (flockError) throw flockError;
+                  setOperationalData((current) => ({ ...current, weightChecks: weights || [] }));
+                  if (updatedFlock) setFlock(updatedFlock);
+                }}
               />
             )}
 
